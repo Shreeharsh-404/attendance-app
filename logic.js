@@ -103,9 +103,22 @@ export function recordKey(dateStr, slotId) {
   return `${dateStr}|${slotId}`;
 }
 
+function getHolidaysList(state) {
+  if (Array.isArray(state?.holidays)) return state.holidays;
+  if (Array.isArray(state?.extraHolidays)) return state.extraHolidays;
+  return [];
+}
+
+function getWorkingDayEntry(state, dateStr) {
+  const wd = state?.workingDays;
+  if (!wd || typeof wd !== "object" || Array.isArray(wd)) return null;
+  return wd[dateStr] || null;
+}
+
 /**
  * Single source of truth for what classes appear on dateStr.
- * Step 2: timetable version lookup by weekday; weekends return "holiday".
+ * Handles extra holidays (single date or range) and working Saturdays/Sundays
+ * (following a weekday or custom slots) before timetable version lookup.
  */
 export function getScheduleForDate(state, dateStr) {
   const dayCode = getDayCode(dateStr);
@@ -113,15 +126,81 @@ export function getScheduleForDate(state, dateStr) {
     return { status: "invalid", label: "", dayCode: "", slots: [] };
   }
 
+  const holidays = getHolidaysList(state);
+  for (let i = 0; i < holidays.length; i++) {
+    const h = holidays[i];
+    if (!h || !h.from) continue;
+    const to = h.to || h.from;
+    if (h.from <= dateStr && dateStr <= to) {
+      return {
+        status: "holiday",
+        label: h.label || "Holiday",
+        holidayReason: "extra",
+        holidayIndex: i,
+        holidayRange: { from: h.from, to },
+        dayCode,
+        slots: []
+      };
+    }
+  }
+
+  let targetDayCode = dayCode;
+  let isWorkingDay = false;
+  let workingLabel = "";
+
   if (dayCode === "SAT" || dayCode === "SUN") {
-    return { status: "holiday", label: "Weekend", dayCode, slots: [] };
+    const wd = getWorkingDayEntry(state, dateStr);
+    if (!wd) {
+      return {
+        status: "holiday",
+        label: "Weekend",
+        holidayReason: "weekend",
+        dayCode,
+        slots: []
+      };
+    }
+
+    isWorkingDay = true;
+    if (Array.isArray(wd.slots)) {
+      const slots = wd.slots
+        .slice()
+        .sort((a, b) => a.start.localeCompare(b.start));
+      return {
+        status: "classes",
+        label: "Custom schedule",
+        isWorkingDay: true,
+        custom: true,
+        dayCode,
+        slots
+      };
+    }
+
+    const followCode = String(wd.follow || "").toUpperCase();
+    if (VALID_DAYS.has(followCode)) {
+      targetDayCode = followCode;
+      workingLabel = `Following ${followCode}`;
+    } else {
+      return {
+        status: "holiday",
+        label: "Weekend",
+        holidayReason: "weekend",
+        dayCode,
+        slots: []
+      };
+    }
   }
 
   const versions = Array.isArray(state?.timetableVersions)
     ? state.timetableVersions
     : [];
   if (versions.length === 0) {
-    return { status: "no-timetable", label: "none", dayCode, slots: [] };
+    return {
+      status: "no-timetable",
+      label: "none",
+      isWorkingDay,
+      dayCode,
+      slots: []
+    };
   }
 
   let activeVersion = null;
@@ -137,20 +216,83 @@ export function getScheduleForDate(state, dateStr) {
   }
 
   if (!activeVersion) {
-    return { status: "no-timetable", label: "before-start", dayCode, slots: [] };
+    return {
+      status: "no-timetable",
+      label: "before-start",
+      isWorkingDay,
+      dayCode,
+      slots: []
+    };
   }
 
   const slots = activeVersion.slots
-    .filter((slot) => slot.day === dayCode)
+    .filter((slot) => slot.day === targetDayCode)
     .slice()
     .sort((a, b) => a.start.localeCompare(b.start));
 
   return {
     status: "classes",
-    label: "",
+    label: workingLabel,
+    isWorkingDay,
     dayCode,
     slots
   };
+}
+
+/**
+ * Returns sorted dates within [fromDate, toDate] that currently have active classes
+ * and at least one marked attendance unit ("P", "A", "OD", or "C").
+ */
+export function getMarkedDatesInRange(state, fromDate, toDate) {
+  const from = String(fromDate || "");
+  const to = String(toDate || fromDate || "");
+  if (!parseDateLocal(from) || !parseDateLocal(to) || to < from) {
+    return [];
+  }
+
+  const records = state?.records;
+  if (!records || typeof records !== "object") {
+    return [];
+  }
+
+  const candidateDates = new Set();
+  for (const [key, rec] of Object.entries(records)) {
+    const sep = key.indexOf("|");
+    if (sep <= 0) continue;
+    const dateStr = key.slice(0, sep);
+    if (dateStr < from || dateStr > to) continue;
+    if (!parseDateLocal(dateStr)) continue;
+
+    if (
+      rec &&
+      Array.isArray(rec.units) &&
+      rec.units.some((u) => u === "P" || u === "A" || u === "OD" || u === "C")
+    ) {
+      candidateDates.add(dateStr);
+    }
+  }
+
+  const marked = [];
+  for (const dateStr of Array.from(candidateDates).sort()) {
+    const schedule = getScheduleForDate(state, dateStr);
+    if (schedule.status !== "classes") continue;
+
+    const hasMarkForSchedule = schedule.slots.some((slot) => {
+      if (slot.free) return false;
+      const rec = records[recordKey(dateStr, slot.id)];
+      return (
+        rec &&
+        Array.isArray(rec.units) &&
+        rec.units.some((u) => u === "P" || u === "A" || u === "OD" || u === "C")
+      );
+    });
+
+    if (hasMarkForSchedule) {
+      marked.push(dateStr);
+    }
+  }
+
+  return marked;
 }
 
 /**
@@ -176,7 +318,7 @@ export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
 
 /**
  * Counts attendance units across all recorded dates using getScheduleForDate
- * and getEffectiveUnitStatus.
+ * and getEffectiveUnitStatus. Holiday dates are excluded automatically.
  * filter can contain { subject, type }.
  * Returns { taken, attended, od, cancelled }.
  */
@@ -249,12 +391,8 @@ export function isAtOrAboveTarget(attended, taken, targetPct) {
   return 100 * attended >= targetPct * taken;
 }
 
-/**
- * Returns unique subject groups in order of appearance across timetable versions,
- * noting whether each has theory classes and/or lab sessions.
- */
-export function getSubjectGroups(state) {
-  const map = new Map();
+function collectAllSlots(state) {
+  const all = [];
   const versions = Array.isArray(state?.timetableVersions)
     ? state.timetableVersions
     : [];
@@ -262,17 +400,41 @@ export function getSubjectGroups(state) {
   for (const version of versions) {
     if (!version || !Array.isArray(version.slots)) continue;
     for (const slot of version.slots) {
-      if (slot.free || !slot.subject) continue;
-      let group = map.get(slot.subject);
-      if (!group) {
-        group = { subject: slot.subject, hasClass: false, hasLab: false };
-        map.set(slot.subject, group);
+      all.push(slot);
+    }
+  }
+
+  const workingDays = state?.workingDays;
+  if (workingDays && typeof workingDays === "object" && !Array.isArray(workingDays)) {
+    for (const dateStr of Object.keys(workingDays).sort()) {
+      const wd = workingDays[dateStr];
+      if (!wd || !Array.isArray(wd.slots)) continue;
+      for (const slot of wd.slots) {
+        all.push(slot);
       }
-      if (slot.type === "class") {
-        group.hasClass = true;
-      } else if (slot.type === "lab") {
-        group.hasLab = true;
-      }
+    }
+  }
+
+  return all;
+}
+
+/**
+ * Returns unique subject groups in order of appearance across timetable versions
+ * and custom working days, noting whether each has theory classes and/or lab sessions.
+ */
+export function getSubjectGroups(state) {
+  const map = new Map();
+  for (const slot of collectAllSlots(state)) {
+    if (slot.free || !slot.subject) continue;
+    let group = map.get(slot.subject);
+    if (!group) {
+      group = { subject: slot.subject, hasClass: false, hasLab: false };
+      map.set(slot.subject, group);
+    }
+    if (slot.type === "class") {
+      group.hasClass = true;
+    } else if (slot.type === "lab") {
+      group.hasLab = true;
     }
   }
 
@@ -284,22 +446,16 @@ export function getSubjectGroups(state) {
  */
 export function getSubjectColorMap(state) {
   const map = new Map();
-  const versions = Array.isArray(state?.timetableVersions)
-    ? state.timetableVersions
-    : [];
-
   let colorIdx = 0;
-  for (const version of versions) {
-    if (!version || !Array.isArray(version.slots)) continue;
-    for (const slot of version.slots) {
-      if (slot.free || !slot.subject) continue;
-      if (!map.has(slot.subject)) {
-        map.set(
-          slot.subject,
-          SUBJECT_HIGHLIGHT_COLORS[colorIdx % SUBJECT_HIGHLIGHT_COLORS.length]
-        );
-        colorIdx++;
-      }
+
+  for (const slot of collectAllSlots(state)) {
+    if (slot.free || !slot.subject) continue;
+    if (!map.has(slot.subject)) {
+      map.set(
+        slot.subject,
+        SUBJECT_HIGHLIGHT_COLORS[colorIdx % SUBJECT_HIGHLIGHT_COLORS.length]
+      );
+      colorIdx++;
     }
   }
 

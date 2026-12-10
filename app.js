@@ -3,9 +3,12 @@ import {
   todayDateStr,
   addDays,
   formatTodayHeader,
+  getDayCode,
+  parseDateLocal,
   recordKey,
   getScheduleForDate,
   getEffectiveUnitStatus,
+  getMarkedDatesInRange,
   getSubjectColorMap,
   countsFor,
   formatPct,
@@ -53,6 +56,17 @@ const STATUS_NAMES = {
   C: "Cancelled"
 };
 
+const WEEKDAY_OPTIONS = [
+  { code: "MON", name: "Monday" },
+  { code: "TUE", name: "Tuesday" },
+  { code: "WED", name: "Wednesday" },
+  { code: "THU", name: "Thursday" },
+  { code: "FRI", name: "Friday" }
+];
+const WEEKDAY_MAP = Object.fromEntries(
+  WEEKDAY_OPTIONS.map((item) => [item.code, item.name])
+);
+
 const TABS = {
   today: {
     eyebrow: "Daily Log",
@@ -86,12 +100,32 @@ let selectedDate = todayDateStr();
 let showImport = false;
 let importDraftText = "";
 
-// UI-only transient state for the Today screen
+// UI-only transient state for Today
 const splitExpandedKeys = new Set();
 const openNoteKeys = new Set();
 let justStampedIds = new Set();
 let snackbarState = null;
 let snackbarTimer = null;
+let showMarkHolidayForm = false;
+let todayHolidayLabelDraft = "";
+
+// UI-only transient state for Settings > Extra holidays
+let holidayFormFrom = "";
+let holidayFormTo = "";
+let holidayFormLabel = "";
+let holidayFormError = "";
+
+// UI-only transient state for Timetable > Working Saturday/Sunday
+let wdDraftDate = "";
+let wdDraftMode = "follow";
+let wdDraftFollow = "MON";
+let wdDraftSlots = [];
+let wdSlotStart = "09:00";
+let wdSlotEnd = "10:00";
+let wdSlotType = "class";
+let wdSlotSubject = "";
+let wdSlotUnits = "1";
+let wdFormError = "";
 
 const screenEl = document.getElementById("screen");
 const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
@@ -102,6 +136,68 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function ensureHolidaysArray() {
+  if (!Array.isArray(state.holidays)) {
+    state.holidays = Array.isArray(state.extraHolidays)
+      ? state.extraHolidays.slice()
+      : [];
+  }
+  return state.holidays;
+}
+
+function ensureWorkingDaysMap() {
+  if (
+    !state.workingDays ||
+    typeof state.workingDays !== "object" ||
+    Array.isArray(state.workingDays)
+  ) {
+    state.workingDays = {};
+  }
+  return state.workingDays;
+}
+
+function confirmHolidayOverExistingMarks(from, to) {
+  const markedDates = getMarkedDatesInRange(state, from, to);
+  if (markedDates.length === 0) return true;
+
+  const msg =
+    markedDates.length === 1
+      ? `Attendance is already marked on ${markedDates[0]}. Mark it as a holiday anyway? Existing marks will be kept but ignored while it is a holiday.`
+      : `Attendance is already marked on ${markedDates.length} days (${markedDates[0]} to ${
+          markedDates[markedDates.length - 1]
+        }). Add this holiday anyway? Existing marks will be kept but ignored while these dates are holidays.`;
+
+  return window.confirm(msg);
+}
+
+function addExtraHolidayWithConfirm(from, to, label) {
+  if (!confirmHolidayOverExistingMarks(from, to)) {
+    return false;
+  }
+  const holidays = ensureHolidaysArray();
+  holidays.push({
+    from,
+    to: to || from,
+    label: String(label || "").trim()
+  });
+  save(state);
+  return true;
+}
+
+function formatDateReadable(dateStr) {
+  const h = formatTodayHeader(dateStr);
+  return h.dateLabel || dateStr;
+}
+
+function formatHolidayRangeText(holiday) {
+  const from = holiday.from;
+  const to = holiday.to || holiday.from;
+  if (from === to) {
+    return formatDateReadable(from);
+  }
+  return `${formatDateReadable(from)} – ${formatDateReadable(to)}`;
 }
 
 function copyTextFallback(text) {
@@ -317,6 +413,27 @@ function renderTodayTab() {
   const schedule = getScheduleForDate(state, selectedDate);
   const colorMap = getSubjectColorMap(state);
 
+  const workingBadgeHtml = schedule.isWorkingDay
+    ? `
+      <div class="today-actions-row">
+        <span class="working-day-pill">
+          Working ${escapeHtml(header.weekday)} · ${escapeHtml(schedule.label)}
+        </span>
+      </div>
+    `
+    : "";
+
+  const markHolidayLinkHtml =
+    schedule.status !== "holiday" && !showMarkHolidayForm
+      ? `
+      <div class="today-actions-row">
+        <button id="open-mark-holiday-btn" type="button" class="text-link-btn">
+          Mark this day as holiday
+        </button>
+      </div>
+    `
+      : "";
+
   const headerHtml = `
     <header class="today-header">
       <div class="today-nav-row">
@@ -341,18 +458,70 @@ function renderTodayTab() {
             : ""
         }
       </div>
+      ${workingBadgeHtml}
+      ${markHolidayLinkHtml}
     </header>
   `;
+
+  const inlineHolidayFormHtml =
+    schedule.status !== "holiday" && showMarkHolidayForm
+      ? `
+      <section class="card">
+        <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
+        <div class="field-group">
+          <label class="field-label" for="today-holiday-label">Label (optional)</label>
+          <input
+            id="today-holiday-label"
+            type="text"
+            class="text-input"
+            value="${escapeHtml(todayHolidayLabelDraft)}"
+            placeholder="e.g. Diwali, Rain holiday"
+          >
+        </div>
+        <div class="btn-row">
+          <button id="confirm-today-holiday-btn" type="button" class="pill-btn pill-btn--accent">
+            Mark holiday
+          </button>
+          <button id="cancel-today-holiday-btn" type="button" class="pill-btn">
+            Cancel
+          </button>
+        </div>
+      </section>
+    `
+      : "";
 
   let bodyHtml = "";
 
   if (schedule.status === "holiday") {
-    bodyHtml = `
-      <section class="card">
-        <h2 class="card-title">Holiday</h2>
-        <p class="muted">Weekend — no classes scheduled.</p>
-      </section>
-    `;
+    if (schedule.holidayReason === "extra") {
+      const rangeNote =
+        schedule.holidayRange && schedule.holidayRange.to > schedule.holidayRange.from
+          ? ` (${formatDateReadable(schedule.holidayRange.from)} – ${formatDateReadable(
+              schedule.holidayRange.to
+            )})`
+          : "";
+      bodyHtml = `
+        <section class="card">
+          <h2 class="card-title">${escapeHtml(schedule.label || "Holiday")}</h2>
+          <p class="muted">Extra holiday${escapeHtml(rangeNote)} — no classes scheduled.</p>
+          <div class="btn-row" style="margin-top: 12px;">
+            <button id="remove-today-holiday-btn" type="button" class="pill-btn btn-sm btn-danger-outline">
+              Remove holiday
+            </button>
+            <button id="manage-holidays-btn" type="button" class="text-link-btn">
+              Manage in Settings
+            </button>
+          </div>
+        </section>
+      `;
+    } else {
+      bodyHtml = `
+        <section class="card">
+          <h2 class="card-title">Holiday</h2>
+          <p class="muted">Weekend — no classes scheduled.</p>
+        </section>
+      `;
+    }
   } else if (schedule.status === "no-timetable") {
     if (schedule.label === "before-start") {
       bodyHtml = `
@@ -558,18 +727,22 @@ function renderTodayTab() {
     bodyHtml = wholeDayHtml + cardsHtml;
   }
 
-  screenEl.innerHTML = headerHtml + bodyHtml;
+  screenEl.innerHTML = headerHtml + inlineHolidayFormHtml + bodyHtml;
   justStampedIds = new Set();
 
   // Wire header date controls
   document.getElementById("prev-day-btn").addEventListener("click", () => {
     clearSnackbar();
+    showMarkHolidayForm = false;
+    todayHolidayLabelDraft = "";
     selectedDate = addDays(selectedDate, -1);
     renderScreen();
   });
 
   document.getElementById("next-day-btn").addEventListener("click", () => {
     clearSnackbar();
+    showMarkHolidayForm = false;
+    todayHolidayLabelDraft = "";
     selectedDate = addDays(selectedDate, 1);
     renderScreen();
   });
@@ -577,6 +750,8 @@ function renderTodayTab() {
   document.getElementById("today-date-picker").addEventListener("change", (e) => {
     if (!e.target.value) return;
     clearSnackbar();
+    showMarkHolidayForm = false;
+    todayHolidayLabelDraft = "";
     selectedDate = e.target.value;
     renderScreen();
   });
@@ -585,7 +760,81 @@ function renderTodayTab() {
   if (jumpTodayBtn) {
     jumpTodayBtn.addEventListener("click", () => {
       clearSnackbar();
+      showMarkHolidayForm = false;
+      todayHolidayLabelDraft = "";
       selectedDate = todayDateStr();
+      renderScreen();
+    });
+  }
+
+  // Wire "Mark this day as holiday" flow
+  const openMarkHolidayBtn = document.getElementById("open-mark-holiday-btn");
+  if (openMarkHolidayBtn) {
+    openMarkHolidayBtn.addEventListener("click", () => {
+      showMarkHolidayForm = true;
+      todayHolidayLabelDraft = "";
+      renderScreen();
+      const input = document.getElementById("today-holiday-label");
+      if (input) input.focus();
+    });
+  }
+
+  const holidayLabelInput = document.getElementById("today-holiday-label");
+  if (holidayLabelInput) {
+    holidayLabelInput.addEventListener("input", (e) => {
+      todayHolidayLabelDraft = e.target.value;
+    });
+  }
+
+  const cancelTodayHolidayBtn = document.getElementById("cancel-today-holiday-btn");
+  if (cancelTodayHolidayBtn) {
+    cancelTodayHolidayBtn.addEventListener("click", () => {
+      showMarkHolidayForm = false;
+      todayHolidayLabelDraft = "";
+      renderScreen();
+    });
+  }
+
+  const confirmTodayHolidayBtn = document.getElementById("confirm-today-holiday-btn");
+  if (confirmTodayHolidayBtn) {
+    confirmTodayHolidayBtn.addEventListener("click", () => {
+      const added = addExtraHolidayWithConfirm(
+        selectedDate,
+        selectedDate,
+        todayHolidayLabelDraft
+      );
+      if (!added) return;
+      clearSnackbar();
+      showMarkHolidayForm = false;
+      todayHolidayLabelDraft = "";
+      renderScreen();
+    });
+  }
+
+  // Wire extra holiday card actions
+  const removeTodayHolidayBtn = document.getElementById("remove-today-holiday-btn");
+  if (removeTodayHolidayBtn) {
+    removeTodayHolidayBtn.addEventListener("click", () => {
+      const range = schedule.holidayRange;
+      if (range && range.to > range.from) {
+        const ok = window.confirm(
+          `This holiday covers a range (${range.from} to ${range.to}). Remove the entire holiday range?`
+        );
+        if (!ok) return;
+      }
+      const holidays = ensureHolidaysArray();
+      if (typeof schedule.holidayIndex === "number" && holidays[schedule.holidayIndex]) {
+        holidays.splice(schedule.holidayIndex, 1);
+        save(state);
+        renderScreen();
+      }
+    });
+  }
+
+  const manageHolidaysBtn = document.getElementById("manage-holidays-btn");
+  if (manageHolidaysBtn) {
+    manageHolidaysBtn.addEventListener("click", () => {
+      activeTab = "settings";
       renderScreen();
     });
   }
@@ -1032,6 +1281,17 @@ function renderImportScreen() {
   });
 }
 
+function getNextCustomSlotId(slots) {
+  let maxNum = 0;
+  for (const s of slots) {
+    const match = /^c(\d+)$/.exec(String(s.id || ""));
+    if (match) {
+      maxNum = Math.max(maxNum, Number(match[1]));
+    }
+  }
+  return `c${maxNum + 1}`;
+}
+
 function renderTimetableTab() {
   const versions = Array.isArray(state.timetableVersions) ? state.timetableVersions : [];
   const latest = versions[versions.length - 1];
@@ -1045,6 +1305,167 @@ function renderTimetableTab() {
        </p>`
     : `<p class="muted" style="margin: 0 0 12px;">No timetable imported yet.</p>`;
 
+  const workingDays = ensureWorkingDaysMap();
+  const workingEntries = Object.keys(workingDays)
+    .sort()
+    .map((dateStr) => ({ dateStr, entry: workingDays[dateStr] }));
+
+  const draftDateDay = wdDraftDate ? getDayCode(wdDraftDate) : "";
+  const draftDateHint = wdDraftDate
+    ? draftDateDay === "SAT" || draftDateDay === "SUN"
+      ? `${formatTodayHeader(wdDraftDate).weekday}, ${formatDateReadable(wdDraftDate)}`
+      : "Pick a Saturday or Sunday — weekdays already follow your timetable."
+    : "";
+
+  const modeSectionHtml =
+    wdDraftMode === "follow"
+      ? `
+      <div class="field-group">
+        <label class="field-label" for="wd-follow-select">Follow which weekday's timetable?</label>
+        <select id="wd-follow-select" class="select-input">
+          ${WEEKDAY_OPTIONS.map(
+            (w) => `
+            <option value="${w.code}" ${wdDraftFollow === w.code ? "selected" : ""}>
+              ${w.name}
+            </option>
+          `
+          ).join("")}
+        </select>
+      </div>
+    `
+      : `
+      <div class="custom-editor-box">
+        <p class="field-label" style="margin-bottom: 8px;">Custom slots for this date</p>
+        ${
+          wdDraftSlots.length > 0
+            ? `
+          <div class="custom-slot-list">
+            ${wdDraftSlots
+              .map(
+                (slot, idx) => `
+              <div class="custom-slot-row">
+                <div>
+                  <strong class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</strong>
+                  ${
+                    slot.free
+                      ? `<span class="muted"> · Free period</span>`
+                      : ` · ${escapeHtml(slot.subject)} (${escapeHtml(slot.type)}, ${
+                          slot.units
+                        }u)`
+                  }
+                </div>
+                <button
+                  type="button"
+                  class="pill-btn btn-sm btn-danger-outline wd-remove-slot-btn"
+                  data-slot-index="${idx}"
+                >Remove</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        `
+            : `<p class="muted" style="font-size: 13px; margin-bottom: 10px;">No custom slots added yet.</p>`
+        }
+        <div class="form-grid-2 field-group">
+          <div>
+            <label class="field-label" for="wd-slot-start">Start</label>
+            <input id="wd-slot-start" type="time" class="text-input num" value="${escapeHtml(
+              wdSlotStart
+            )}">
+          </div>
+          <div>
+            <label class="field-label" for="wd-slot-end">End</label>
+            <input id="wd-slot-end" type="time" class="text-input num" value="${escapeHtml(
+              wdSlotEnd
+            )}">
+          </div>
+        </div>
+        <div class="form-grid-2 field-group">
+          <div>
+            <label class="field-label" for="wd-slot-type">Type</label>
+            <select id="wd-slot-type" class="select-input">
+              <option value="class" ${wdSlotType === "class" ? "selected" : ""}>Class</option>
+              <option value="lab" ${wdSlotType === "lab" ? "selected" : ""}>Lab</option>
+              <option value="free" ${wdSlotType === "free" ? "selected" : ""}>Free period</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="wd-slot-units">Units</label>
+            <input
+              id="wd-slot-units"
+              type="number"
+              min="1"
+              max="6"
+              class="text-input num"
+              value="${escapeHtml(wdSlotUnits)}"
+              ${wdSlotType === "free" ? "disabled" : ""}
+            >
+          </div>
+        </div>
+        ${
+          wdSlotType !== "free"
+            ? `
+          <div class="field-group">
+            <label class="field-label" for="wd-slot-subject">Subject</label>
+            <input
+              id="wd-slot-subject"
+              type="text"
+              class="text-input"
+              placeholder="e.g. DSA"
+              value="${escapeHtml(wdSlotSubject)}"
+            >
+          </div>
+        `
+            : ""
+        }
+        <button id="wd-add-slot-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
+      </div>
+    `;
+
+  const savedWorkingHtml =
+    workingEntries.length === 0
+      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No working Saturdays or Sundays added yet.</p>`
+      : `
+      <div class="item-list">
+        ${workingEntries
+          .map(({ dateStr, entry }) => {
+            const header = formatTodayHeader(dateStr);
+            const desc = Array.isArray(entry.slots)
+              ? `Custom (${entry.slots.length} slot${entry.slots.length === 1 ? "" : "s"})`
+              : `Follows ${WEEKDAY_MAP[entry.follow] || entry.follow}'s timetable`;
+            const sched = getScheduleForDate(state, dateStr);
+            const holidayOverrideNote =
+              sched.status === "holiday" && sched.holidayReason === "extra"
+                ? ` · Overridden by holiday (${sched.label})`
+                : "";
+            return `
+            <div class="item-row">
+              <div class="item-info">
+                <p class="item-title num">${escapeHtml(header.weekday)}, ${escapeHtml(
+              header.dateLabel
+            )}</p>
+                <p class="item-sub">${escapeHtml(desc + holidayOverrideNote)}</p>
+              </div>
+              <div class="item-actions">
+                <button
+                  type="button"
+                  class="pill-btn btn-sm wd-edit-btn"
+                  data-date="${escapeHtml(dateStr)}"
+                >Edit</button>
+                <button
+                  type="button"
+                  class="pill-btn btn-sm btn-danger-outline wd-delete-btn"
+                  data-date="${escapeHtml(dateStr)}"
+                >Remove</button>
+              </div>
+            </div>
+          `;
+          })
+          .join("")}
+      </div>
+    `;
+
   screenEl.innerHTML = `
     <header class="screen-header">
       <p class="eyebrow">${TABS.timetable.eyebrow}</p>
@@ -1053,9 +1474,53 @@ function renderTimetableTab() {
     <section class="card">
       <h2 class="card-title">${TABS.timetable.cardTitle}</h2>
       ${summaryHtml}
-      <button id="open-import-btn" type="button" style="min-height: 44px; padding: 0 20px; border-radius: 999px; border: none; background: var(--accent); color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer;">
+      <button id="open-import-btn" type="button" class="pill-btn pill-btn--accent">
         Import timetable
       </button>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Working Saturday / Sunday</h2>
+      <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
+        Enable a weekend date by following a weekday's timetable or setting custom slots.
+      </p>
+
+      <div class="field-group">
+        <label class="field-label" for="wd-date">Saturday or Sunday date</label>
+        <input id="wd-date" type="date" class="text-input num" value="${escapeHtml(
+          wdDraftDate
+        )}">
+        ${
+          draftDateHint
+            ? `<p class="item-sub" style="margin-top: 4px;">${escapeHtml(draftDateHint)}</p>`
+            : ""
+        }
+      </div>
+
+      <div class="segmented-row" role="group" aria-label="Working day mode">
+        <button
+          id="wd-mode-follow-btn"
+          type="button"
+          class="seg-btn"
+          aria-pressed="${wdDraftMode === "follow" ? "true" : "false"}"
+        >Follow weekday</button>
+        <button
+          id="wd-mode-custom-btn"
+          type="button"
+          class="seg-btn"
+          aria-pressed="${wdDraftMode === "custom" ? "true" : "false"}"
+        >Custom slots</button>
+      </div>
+
+      ${modeSectionHtml}
+
+      ${wdFormError ? `<p class="form-error">${escapeHtml(wdFormError)}</p>` : ""}
+
+      <button id="wd-save-btn" type="button" class="pill-btn pill-btn--accent">
+        Save working day
+      </button>
+
+      ${savedWorkingHtml}
     </section>
   `;
 
@@ -1063,6 +1528,347 @@ function renderTimetableTab() {
     showImport = true;
     renderScreen();
   });
+
+  document.getElementById("wd-date").addEventListener("change", (e) => {
+    wdDraftDate = e.target.value;
+    wdFormError = "";
+    renderScreen();
+  });
+
+  document.getElementById("wd-mode-follow-btn").addEventListener("click", () => {
+    wdDraftMode = "follow";
+    wdFormError = "";
+    renderScreen();
+  });
+
+  document.getElementById("wd-mode-custom-btn").addEventListener("click", () => {
+    wdDraftMode = "custom";
+    wdFormError = "";
+    renderScreen();
+  });
+
+  const followSelect = document.getElementById("wd-follow-select");
+  if (followSelect) {
+    followSelect.addEventListener("change", (e) => {
+      wdDraftFollow = e.target.value;
+    });
+  }
+
+  const slotStartEl = document.getElementById("wd-slot-start");
+  if (slotStartEl) {
+    slotStartEl.addEventListener("change", (e) => {
+      wdSlotStart = e.target.value;
+    });
+  }
+
+  const slotEndEl = document.getElementById("wd-slot-end");
+  if (slotEndEl) {
+    slotEndEl.addEventListener("change", (e) => {
+      wdSlotEnd = e.target.value;
+    });
+  }
+
+  const slotTypeEl = document.getElementById("wd-slot-type");
+  if (slotTypeEl) {
+    slotTypeEl.addEventListener("change", (e) => {
+      wdSlotType = e.target.value;
+      renderScreen();
+    });
+  }
+
+  const slotUnitsEl = document.getElementById("wd-slot-units");
+  if (slotUnitsEl) {
+    slotUnitsEl.addEventListener("input", (e) => {
+      wdSlotUnits = e.target.value;
+    });
+  }
+
+  const slotSubjectEl = document.getElementById("wd-slot-subject");
+  if (slotSubjectEl) {
+    slotSubjectEl.addEventListener("input", (e) => {
+      wdSlotSubject = e.target.value;
+    });
+  }
+
+  const addSlotBtn = document.getElementById("wd-add-slot-btn");
+  if (addSlotBtn) {
+    addSlotBtn.addEventListener("click", () => {
+      wdFormError = "";
+      if (!wdSlotStart || !wdSlotEnd || wdSlotEnd <= wdSlotStart) {
+        wdFormError = "End time must be after start time.";
+        renderScreen();
+        return;
+      }
+
+      const isFree = wdSlotType === "free";
+      const subject = isFree ? "FREE" : wdSlotSubject.trim();
+      if (!isFree && !subject) {
+        wdFormError = "Please enter a subject name.";
+        renderScreen();
+        return;
+      }
+
+      let units = 0;
+      if (!isFree) {
+        units = Number(wdSlotUnits);
+        if (!Number.isInteger(units) || units < 1 || units > 6) {
+          wdFormError = "Units must be a whole number from 1 to 6.";
+          renderScreen();
+          return;
+        }
+      }
+
+      const dayCode = getDayCode(wdDraftDate) || "SAT";
+      wdDraftSlots.push({
+        id: getNextCustomSlotId(wdDraftSlots),
+        day: dayCode,
+        start: wdSlotStart,
+        end: wdSlotEnd,
+        subject,
+        type: isFree ? "free" : wdSlotType,
+        units,
+        free: isFree
+      });
+      wdDraftSlots.sort((a, b) => a.start.localeCompare(b.start));
+      wdSlotSubject = "";
+      renderScreen();
+    });
+  }
+
+  for (const btn of screenEl.querySelectorAll(".wd-remove-slot-btn")) {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.slotIndex);
+      if (Number.isInteger(idx) && idx >= 0 && idx < wdDraftSlots.length) {
+        wdDraftSlots.splice(idx, 1);
+        renderScreen();
+      }
+    });
+  }
+
+  document.getElementById("wd-save-btn").addEventListener("click", () => {
+    wdFormError = "";
+    if (!wdDraftDate || !parseDateLocal(wdDraftDate)) {
+      wdFormError = "Please pick a valid date.";
+      renderScreen();
+      return;
+    }
+
+    const dayCode = getDayCode(wdDraftDate);
+    if (dayCode !== "SAT" && dayCode !== "SUN") {
+      wdFormError = "Only Saturday or Sunday dates can be added as working weekend days.";
+      renderScreen();
+      return;
+    }
+
+    const map = ensureWorkingDaysMap();
+    if (wdDraftMode === "follow") {
+      map[wdDraftDate] = { follow: wdDraftFollow };
+    } else {
+      if (wdDraftSlots.length === 0) {
+        wdFormError = "Add at least one custom slot before saving.";
+        renderScreen();
+        return;
+      }
+      map[wdDraftDate] = {
+        slots: wdDraftSlots
+          .map((s) => ({ ...s, day: dayCode }))
+          .sort((a, b) => a.start.localeCompare(b.start))
+      };
+    }
+
+    save(state);
+    wdDraftDate = "";
+    wdDraftSlots = [];
+    wdFormError = "";
+    renderScreen();
+  });
+
+  for (const btn of screenEl.querySelectorAll(".wd-edit-btn")) {
+    btn.addEventListener("click", () => {
+      const dateStr = btn.dataset.date;
+      const entry = ensureWorkingDaysMap()[dateStr];
+      if (!entry) return;
+      wdDraftDate = dateStr;
+      wdFormError = "";
+      if (Array.isArray(entry.slots)) {
+        wdDraftMode = "custom";
+        wdDraftSlots = entry.slots.map((s) => ({ ...s }));
+      } else {
+        wdDraftMode = "follow";
+        wdDraftFollow = entry.follow || "MON";
+        wdDraftSlots = [];
+      }
+      renderScreen();
+    });
+  }
+
+  for (const btn of screenEl.querySelectorAll(".wd-delete-btn")) {
+    btn.addEventListener("click", () => {
+      const dateStr = btn.dataset.date;
+      const map = ensureWorkingDaysMap();
+      delete map[dateStr];
+      save(state);
+      renderScreen();
+    });
+  }
+}
+
+function renderSettingsTab() {
+  const today = todayDateStr();
+  const targetPct = state.settings?.targetPct ?? state.target ?? 75;
+  const holidays = ensureHolidaysArray();
+
+  const sortedHolidays = holidays
+    .map((holiday, index) => ({ holiday, index }))
+    .filter((item) => item.holiday && item.holiday.from)
+    .sort((a, b) => a.holiday.from.localeCompare(b.holiday.from));
+
+  const holidaysListHtml =
+    sortedHolidays.length === 0
+      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra holidays added.</p>`
+      : `
+      <div class="item-list">
+        ${sortedHolidays
+          .map(
+            ({ holiday, index }) => `
+          <div class="item-row">
+            <div class="item-info">
+              <p class="item-title">${escapeHtml(holiday.label || "Holiday")}</p>
+              <p class="item-sub num">${escapeHtml(formatHolidayRangeText(holiday))}</p>
+            </div>
+            <div class="item-actions">
+              <button
+                type="button"
+                class="pill-btn btn-sm btn-danger-outline delete-holiday-btn"
+                data-holiday-index="${index}"
+              >Delete</button>
+            </div>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+
+  screenEl.innerHTML = `
+    <header class="screen-header">
+      <p class="eyebrow">${TABS.settings.eyebrow}</p>
+      <h1 class="screen-title">${TABS.settings.title}</h1>
+    </header>
+
+    <section class="card">
+      <h2 class="card-title">${TABS.settings.cardTitle}</h2>
+      <p class="muted num" style="font-size: 14px;">
+        Local date: ${escapeHtml(today)} · Target: ${escapeHtml(String(targetPct))}%
+      </p>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Extra holidays</h2>
+      <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
+        Add a single date or a date range. Holiday dates are excluded from classes and stats.
+      </p>
+
+      <div class="form-grid-2 field-group">
+        <div>
+          <label class="field-label" for="holiday-from">From date</label>
+          <input
+            id="holiday-from"
+            type="date"
+            class="text-input num"
+            value="${escapeHtml(holidayFormFrom)}"
+          >
+        </div>
+        <div>
+          <label class="field-label" for="holiday-to">To date (optional)</label>
+          <input
+            id="holiday-to"
+            type="date"
+            class="text-input num"
+            value="${escapeHtml(holidayFormTo)}"
+          >
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="holiday-label">Label (optional)</label>
+        <input
+          id="holiday-label"
+          type="text"
+          class="text-input"
+          placeholder="e.g. Diwali, Exam break"
+          value="${escapeHtml(holidayFormLabel)}"
+        >
+      </div>
+
+      ${holidayFormError ? `<p class="form-error">${escapeHtml(holidayFormError)}</p>` : ""}
+
+      <button id="add-holiday-btn" type="button" class="pill-btn pill-btn--accent">
+        Add holiday
+      </button>
+
+      ${holidaysListHtml}
+    </section>
+  `;
+
+  document.getElementById("holiday-from").addEventListener("change", (e) => {
+    holidayFormFrom = e.target.value;
+    holidayFormError = "";
+  });
+
+  document.getElementById("holiday-to").addEventListener("change", (e) => {
+    holidayFormTo = e.target.value;
+    holidayFormError = "";
+  });
+
+  document.getElementById("holiday-label").addEventListener("input", (e) => {
+    holidayFormLabel = e.target.value;
+  });
+
+  document.getElementById("add-holiday-btn").addEventListener("click", () => {
+    holidayFormError = "";
+    const from = holidayFormFrom.trim();
+    const to = holidayFormTo.trim() || from;
+
+    if (!from || !parseDateLocal(from)) {
+      holidayFormError = "Please select a valid start date.";
+      renderScreen();
+      return;
+    }
+
+    if (!parseDateLocal(to)) {
+      holidayFormError = "Please select a valid end date.";
+      renderScreen();
+      return;
+    }
+
+    if (to < from) {
+      holidayFormError = "End date cannot be earlier than start date.";
+      renderScreen();
+      return;
+    }
+
+    const added = addExtraHolidayWithConfirm(from, to, holidayFormLabel);
+    if (!added) return;
+
+    holidayFormFrom = "";
+    holidayFormTo = "";
+    holidayFormLabel = "";
+    holidayFormError = "";
+    renderScreen();
+  });
+
+  for (const btn of screenEl.querySelectorAll(".delete-holiday-btn")) {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.holidayIndex);
+      const list = ensureHolidaysArray();
+      if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+        list.splice(idx, 1);
+        save(state);
+        renderScreen();
+      }
+    });
+  }
 }
 
 function renderScreen() {
@@ -1090,23 +1896,7 @@ function renderScreen() {
     return;
   }
 
-  const tab = TABS[activeTab] || TABS.today;
-  const today = todayDateStr();
-  const targetPct = state.settings?.targetPct ?? state.target ?? 75;
-
-  screenEl.innerHTML = `
-    <header class="screen-header">
-      <p class="eyebrow">${tab.eyebrow}</p>
-      <h1 class="screen-title">${tab.title}</h1>
-    </header>
-    <section class="card">
-      <h2 class="card-title">${tab.cardTitle}</h2>
-      <p class="muted">${tab.body}</p>
-      <p class="muted num" style="margin-top: 8px; font-size: 13px;">
-        Local date: ${today} · Target: ${targetPct}%
-      </p>
-    </section>
-  `;
+  renderSettingsTab();
 }
 
 for (const btn of tabButtons) {
@@ -1116,6 +1906,7 @@ for (const btn of tabButtons) {
     clearSnackbar();
     activeTab = nextTab;
     showImport = false;
+    showMarkHolidayForm = false;
     renderScreen();
   });
 }

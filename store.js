@@ -13,8 +13,8 @@ function createDefaultState() {
     },
     timetable: null,
     records: {},
-    extraHolidays: [],
-    workingDays: [],
+    holidays: [],
+    workingDays: {},
     substitutions: {}
   };
 }
@@ -30,6 +30,20 @@ export function load() {
     if (!parsed || typeof parsed !== "object") {
       return defaults;
     }
+
+    const holidays = Array.isArray(parsed.holidays)
+      ? parsed.holidays
+      : Array.isArray(parsed.extraHolidays)
+      ? parsed.extraHolidays
+      : [];
+
+    const workingDays =
+      parsed.workingDays &&
+      typeof parsed.workingDays === "object" &&
+      !Array.isArray(parsed.workingDays)
+        ? parsed.workingDays
+        : {};
+
     return {
       ...defaults,
       ...parsed,
@@ -37,10 +51,16 @@ export function load() {
         ...defaults.autoPresent,
         ...(parsed.autoPresent || {})
       },
-      records: parsed.records && typeof parsed.records === "object" ? parsed.records : {},
-      extraHolidays: Array.isArray(parsed.extraHolidays) ? parsed.extraHolidays : [],
-      workingDays: Array.isArray(parsed.workingDays) ? parsed.workingDays : [],
-      substitutions: parsed.substitutions && typeof parsed.substitutions === "object" ? parsed.substitutions : {}
+      records:
+        parsed.records && typeof parsed.records === "object"
+          ? parsed.records
+          : {},
+      holidays,
+      workingDays,
+      substitutions:
+        parsed.substitutions && typeof parsed.substitutions === "object"
+          ? parsed.substitutions
+          : {}
     };
   } catch (err) {
     return defaults;
