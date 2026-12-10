@@ -7,6 +7,10 @@ import {
   getScheduleForDate,
   getEffectiveUnitStatus,
   getSubjectColorMap,
+  countsFor,
+  formatPct,
+  isAtOrAboveTarget,
+  getSubjectGroups,
   parseTimetable
 } from "./logic.js";
 
@@ -682,6 +686,174 @@ function renderTodayTab() {
   }
 }
 
+function getStatusTone(attended, taken, targetPct) {
+  if (taken <= 0) {
+    return {
+      toneClass: "is-neutral",
+      badgeText: "No classes",
+      ringColor: "var(--muted)"
+    };
+  }
+  const safe = isAtOrAboveTarget(attended, taken, targetPct);
+  return {
+    toneClass: safe ? "is-safe" : "is-risk",
+    badgeText: safe ? "✓ Safe" : "! Below",
+    ringColor: safe ? "var(--safe)" : "var(--risk)"
+  };
+}
+
+function renderStatsTab() {
+  const targetPct = Number(state.settings?.targetPct ?? state.target ?? 75);
+  const groups = getSubjectGroups(state);
+
+  const headerHtml = `
+    <header class="screen-header">
+      <p class="eyebrow">${TABS.stats.eyebrow}</p>
+      <h1 class="screen-title">${TABS.stats.title}</h1>
+    </header>
+  `;
+
+  if (groups.length === 0) {
+    screenEl.innerHTML = `
+      ${headerHtml}
+      <section class="card">
+        <p class="muted" style="margin-bottom: 12px;">No timetable yet — import one to see your attendance stats.</p>
+        <button id="stats-go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Go to Timetable</button>
+      </section>
+    `;
+    document.getElementById("stats-go-timetable-btn").addEventListener("click", () => {
+      activeTab = "timetable";
+      renderScreen();
+    });
+    return;
+  }
+
+  const overall = countsFor(state);
+  const overallPct = formatPct(overall.attended, overall.taken);
+  const overallTone = getStatusTone(overall.attended, overall.taken, targetPct);
+  const overallStatusLabel =
+    overall.taken <= 0
+      ? "No classes taken yet"
+      : isAtOrAboveTarget(overall.attended, overall.taken, targetPct)
+      ? `✓ On track (≥ ${targetPct}%)`
+      : `! Below ${targetPct}%`;
+
+  const radius = 50;
+  const circumference = 2 * Math.PI * radius;
+  const ratio =
+    overall.taken > 0
+      ? Math.min(1, Math.max(0, overall.attended / overall.taken))
+      : 0;
+  const targetOffset = circumference * (1 - ratio);
+
+  const overallCardHtml = `
+    <section class="card stats-overall-card">
+      <div class="stats-overall-layout">
+        <div
+          class="ring-wrap"
+          style="--ring-circumference: ${circumference.toFixed(2)}; --ring-offset: ${targetOffset.toFixed(2)};"
+        >
+          <svg class="ring-svg" viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+            <circle class="ring-track" cx="60" cy="60" r="${radius}"></circle>
+            <circle
+              class="ring-progress"
+              cx="60"
+              cy="60"
+              r="${radius}"
+              stroke="${overallTone.ringColor}"
+            ></circle>
+          </svg>
+          <div class="ring-center">
+            <span class="ring-pct num ${overallTone.toneClass}">${escapeHtml(overallPct)}</span>
+            <span class="ring-caption">Overall</span>
+          </div>
+        </div>
+        <div class="stats-overall-details">
+          <span class="status-pill ${overallTone.toneClass}">${escapeHtml(overallStatusLabel)}</span>
+          <p class="stats-big-count num">
+            <strong>${overall.attended}</strong> / ${overall.taken} units attended
+          </p>
+          <p class="stats-sub-counts num">
+            OD: ${overall.od} · Cancelled: ${overall.cancelled}
+          </p>
+          <p class="stats-target-note num">Target: ${targetPct}%</p>
+        </div>
+      </div>
+    </section>
+  `;
+
+  const colorMap = getSubjectColorMap(state);
+  const groupCardsHtml = groups
+    .map((group) => {
+      const colors = colorMap.get(group.subject) || {
+        stripe: "#4B3FD8",
+        tint: "#FFFFFF"
+      };
+      const combined = countsFor(state, { subject: group.subject });
+      const combinedPct = formatPct(combined.attended, combined.taken);
+      const tone = getStatusTone(combined.attended, combined.taken, targetPct);
+      const hasSplit = group.hasClass && group.hasLab;
+      const titleLabel = hasSplit
+        ? `${group.subject} (combined)`
+        : group.subject;
+
+      let splitHtml = "";
+      if (hasSplit) {
+        const cls = countsFor(state, { subject: group.subject, type: "class" });
+        const lab = countsFor(state, { subject: group.subject, type: "lab" });
+        const clsTone = getStatusTone(cls.attended, cls.taken, targetPct);
+        const labTone = getStatusTone(lab.attended, lab.taken, targetPct);
+
+        splitHtml = `
+          <div class="stats-split-list">
+            <div class="stats-split-row">
+              <span class="stats-split-name">${escapeHtml(group.subject)} class</span>
+              <span class="stats-split-nums num">
+                <span class="muted">${cls.attended}/${cls.taken}</span>
+                <strong class="stats-split-pct ${clsTone.toneClass}">${escapeHtml(
+                  formatPct(cls.attended, cls.taken)
+                )}</strong>
+              </span>
+            </div>
+            <div class="stats-split-row">
+              <span class="stats-split-name">${escapeHtml(group.subject)} lab</span>
+              <span class="stats-split-nums num">
+                <span class="muted">${lab.attended}/${lab.taken}</span>
+                <strong class="stats-split-pct ${labTone.toneClass}">${escapeHtml(
+                  formatPct(lab.attended, lab.taken)
+                )}</strong>
+              </span>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <section
+          class="card stats-subject-card"
+          style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+        >
+          <div class="stats-subject-top">
+            <h2 class="stats-subject-name">${escapeHtml(titleLabel)}</h2>
+            <div class="stats-subject-right">
+              <span class="stats-subject-pct num ${tone.toneClass}">${escapeHtml(combinedPct)}</span>
+              <span class="status-pill status-pill--small ${tone.toneClass}">${escapeHtml(
+                tone.badgeText
+              )}</span>
+            </div>
+          </div>
+          <p class="stats-subject-meta num">
+            ${combined.attended} / ${combined.taken} units · OD: ${combined.od} · Cancelled: ${combined.cancelled}
+          </p>
+          ${splitHtml}
+        </section>
+      `;
+    })
+    .join("");
+
+  screenEl.innerHTML = headerHtml + overallCardHtml + groupCardsHtml;
+}
+
 function renderImportResults(containerEl, confirmBtn, parsed) {
   const { slots, errors, warnings } = parsed;
   confirmBtn.disabled = errors.length > 0 || slots.length === 0;
@@ -910,6 +1082,11 @@ function renderScreen() {
     } else {
       renderTimetableTab();
     }
+    return;
+  }
+
+  if (activeTab === "stats") {
+    renderStatsTab();
     return;
   }
 

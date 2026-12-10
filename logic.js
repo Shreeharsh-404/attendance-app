@@ -175,6 +175,111 @@ export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
 }
 
 /**
+ * Counts attendance units across all recorded dates using getScheduleForDate
+ * and getEffectiveUnitStatus.
+ * filter can contain { subject, type }.
+ * Returns { taken, attended, od, cancelled }.
+ */
+export function countsFor(state, filter = {}) {
+  let taken = 0;
+  let attended = 0;
+  let od = 0;
+  let cancelled = 0;
+
+  const records = state?.records;
+  if (!records || typeof records !== "object") {
+    return { taken, attended, od, cancelled };
+  }
+
+  const subjectFilter = filter?.subject || "";
+  const typeFilter = filter?.type || "";
+
+  const dates = new Set();
+  for (const key of Object.keys(records)) {
+    const sep = key.indexOf("|");
+    if (sep <= 0) continue;
+    const dateStr = key.slice(0, sep);
+    if (parseDateLocal(dateStr)) {
+      dates.add(dateStr);
+    }
+  }
+
+  for (const dateStr of dates) {
+    const schedule = getScheduleForDate(state, dateStr);
+    if (schedule.status !== "classes") continue;
+
+    for (const slot of schedule.slots) {
+      if (slot.free) continue;
+      if (subjectFilter && slot.subject !== subjectFilter) continue;
+      if (typeFilter && slot.type !== typeFilter) continue;
+
+      for (let i = 0; i < slot.units; i++) {
+        const { status } = getEffectiveUnitStatus(state, dateStr, slot, i);
+        if (status === "P") {
+          taken += 1;
+          attended += 1;
+        } else if (status === "A") {
+          taken += 1;
+        } else if (status === "OD") {
+          od += 1;
+        } else if (status === "C") {
+          cancelled += 1;
+        }
+      }
+    }
+  }
+
+  return { taken, attended, od, cancelled };
+}
+
+/**
+ * Formats attendance percentage to 2 decimal places, or "—" if taken = 0.
+ */
+export function formatPct(attended, taken) {
+  if (!taken || taken <= 0) {
+    return "—";
+  }
+  return `${((attended * 100) / taken).toFixed(2)}%`;
+}
+
+/**
+ * Exact integer comparison against target percentage (never uses rounded display).
+ */
+export function isAtOrAboveTarget(attended, taken, targetPct) {
+  return 100 * attended >= targetPct * taken;
+}
+
+/**
+ * Returns unique subject groups in order of appearance across timetable versions,
+ * noting whether each has theory classes and/or lab sessions.
+ */
+export function getSubjectGroups(state) {
+  const map = new Map();
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+
+  for (const version of versions) {
+    if (!version || !Array.isArray(version.slots)) continue;
+    for (const slot of version.slots) {
+      if (slot.free || !slot.subject) continue;
+      let group = map.get(slot.subject);
+      if (!group) {
+        group = { subject: slot.subject, hasClass: false, hasLab: false };
+        map.set(slot.subject, group);
+      }
+      if (slot.type === "class") {
+        group.hasClass = true;
+      } else if (slot.type === "lab") {
+        group.hasLab = true;
+      }
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+/**
  * Assigns highlighter colours to subjects in order of appearance.
  */
 export function getSubjectColorMap(state) {

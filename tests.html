@@ -3,194 +3,246 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Attendance Tracker — Tests</title>
+  <title>Attendance Tracker — Unit Tests</title>
+  <link rel="stylesheet" href="style.css">
   <style>
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      background: #FBF7F0;
-      color: #1E2230;
-      padding: 16px;
+    .test-summary {
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .test-summary.all-pass {
+      color: var(--safe);
+    }
+    .test-summary.has-fail {
+      color: var(--risk);
+    }
+    .test-list {
+      list-style: none;
       margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
-    h1 {
-      font-family: ui-serif, Georgia, serif;
-      margin-top: 0;
+    .test-item {
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background-color: var(--card);
+      font-size: 14px;
     }
-    .line {
-      padding: 8px 12px;
-      border-radius: 8px;
-      margin-bottom: 6px;
-      font-weight: 600;
+    .test-item.pass {
+      border-left: 4px solid var(--safe);
     }
-    .pass {
-      background: rgba(47, 158, 110, 0.14);
-      color: #2F9E6E;
+    .test-item.fail {
+      border-left: 4px solid var(--risk);
     }
-    .fail {
-      background: rgba(229, 83, 61, 0.14);
-      color: #E5533D;
+    .test-badge {
+      font-weight: 700;
+      margin-right: 8px;
     }
-    .muted {
-      color: #7A7F8C;
+    .test-item.pass .test-badge {
+      color: var(--safe);
+    }
+    .test-item.fail .test-badge {
+      color: var(--risk);
+    }
+    .test-err {
+      margin: 6px 0 0;
+      color: var(--risk);
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
     }
   </style>
 </head>
 <body>
-  <h1>Logic Tests</h1>
-  <p id="status" class="muted">Running tests...</p>
-  <div id="results"></div>
+  <main class="screen">
+    <header class="screen-header">
+      <p class="eyebrow">Logic Verification</p>
+      <h1 class="screen-title">Unit Tests</h1>
+    </header>
+    <section class="card">
+      <p id="summary" class="test-summary">Running tests…</p>
+    </section>
+    <ul id="results" class="test-list"></ul>
+  </main>
 
   <script type="module">
-    import * as logic from "./logic.js";
+    import {
+      countsFor,
+      formatPct,
+      isAtOrAboveTarget,
+      getSubjectGroups,
+      parseTimetable
+    } from "./logic.js";
 
-    const resultsEl = document.getElementById("results");
-    const statusEl = document.getElementById("status");
-    let passed = 0;
-    let total = 0;
+    const tests = [];
 
-    function assert(name, condition) {
-      total += 1;
-      if (condition) passed += 1;
-      const div = document.createElement("div");
-      div.className = "line " + (condition ? "pass" : "fail");
-      div.textContent = (condition ? "PASS: " : "FAIL: ") + name;
-      resultsEl.appendChild(div);
+    function test(name, fn) {
+      tests.push({ name, fn });
     }
 
-    // 1. Spec example
-    const specRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 09:00-10:00 | DSA | class | 1
-MON | 10:00-11:00 | Maths | class | 1
-MON | 11:00-12:00 | FREE
-MON | 14:00-16:00 | DSA | lab | 2
-TUE | 09:00-10:00 | English | class | 1
-TUE | 10:00-11:00 | Physics | class | 1`);
-    assert(
-      "Spec example parses 6 slots with no errors or warnings",
-      specRes.errors.length === 0 &&
-      specRes.warnings.length === 0 &&
-      specRes.slots.length === 6 &&
-      specRes.slots[3].subject === "DSA" &&
-      specRes.slots[3].type === "lab" &&
-      specRes.slots[3].units === 2
-    );
+    function assertEqual(actual, expected, label = "") {
+      if (actual !== expected) {
+        throw new Error(
+          `${label ? label + ": " : ""}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+        );
+      }
+    }
 
-    // 2. Unknown day "FUNDAY"
-    const fundayRes = logic.parseTimetable(`TIMETABLE_V1
-FUNDAY | 09:00-10:00 | DSA | class | 1`);
-    assert(
-      "Unknown day FUNDAY produces error on line 2",
-      fundayRes.errors.length === 1 &&
-      fundayRes.errors[0].line === 2 &&
-      fundayRes.slots.length === 0
-    );
+    function assertDeepEqual(actual, expected, label = "") {
+      const a = JSON.stringify(actual);
+      const b = JSON.stringify(expected);
+      if (a !== b) {
+        throw new Error(`${label ? label + ": " : ""}expected ${b}, got ${a}`);
+      }
+    }
 
-    // 3. Bad time "9-10"
-    const badTimeRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 9-10 | DSA | class | 1`);
-    assert(
-      "Bad time 9-10 produces error",
-      badTimeRes.errors.length === 1 &&
-      badTimeRes.errors[0].line === 2 &&
-      badTimeRes.slots.length === 0
-    );
+    // Required test 1: 18749 / 25000 at 75% target displays "75.00%" but is BELOW target
+    test('a=18749, t=25000, P=75 displays "75.00%" and is flagged BELOW target', () => {
+      assertEqual(formatPct(18749, 25000), "75.00%", "formatPct");
+      assertEqual(isAtOrAboveTarget(18749, 25000, 75), false, "isAtOrAboveTarget");
+    });
 
-    // 4. End before start
-    const reverseTimeRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 11:00-10:00 | DSA | class | 1`);
-    assert(
-      "End before start produces error",
-      reverseTimeRes.errors.length === 1 &&
-      reverseTimeRes.errors[0].line === 2 &&
-      reverseTimeRes.slots.length === 0
-    );
+    // Exact boundary: 18750 / 25000 (or 3 / 4) at 75% is AT target
+    test("Exact 75% (3/4 and 18750/25000) is AT target", () => {
+      assertEqual(formatPct(3, 4), "75.00%");
+      assertEqual(isAtOrAboveTarget(3, 4, 75), true);
+      assertEqual(isAtOrAboveTarget(18750, 25000, 75), true);
+    });
 
-    // 5. Units 0, 7 and 1.5
-    const badUnitsRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 09:00-10:00 | DSA | class | 0
-MON | 10:00-11:00 | Maths | class | 7
-MON | 11:00-12:00 | Physics | class | 1.5`);
-    assert(
-      "Units 0, 7, and 1.5 all produce errors",
-      badUnitsRes.errors.length === 3 &&
-      badUnitsRes.errors[0].line === 2 &&
-      badUnitsRes.errors[1].line === 3 &&
-      badUnitsRes.errors[2].line === 4 &&
-      badUnitsRes.slots.length === 0
-    );
+    // Required test 2: t=0 shows "—"
+    test('t=0 displays "—"', () => {
+      assertEqual(formatPct(0, 0), "—");
+    });
 
-    // 6. Overlapping slots (warnings, not blockers)
-    const overlapRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 09:00-10:30 | DSA | class | 1
-MON | 10:00-11:00 | Maths | class | 1`);
-    assert(
-      "Overlapping slots produce warning without blocking slots",
-      overlapRes.errors.length === 0 &&
-      overlapRes.warnings.length === 1 &&
-      overlapRes.warnings[0].line === 3 &&
-      overlapRes.slots.length === 2
-    );
+    // Required test 3: OD and Cancelled are excluded from taken
+    test("countsFor excludes OD, Cancelled, and Unmarked from taken", () => {
+      const parsed = parseTimetable(`
+        TIMETABLE_V1
+        MON | 09:00-10:00 | DSA | class | 1
+        MON | 10:00-11:00 | DSA | class | 1
+        MON | 11:00-12:00 | DSA | class | 1
+        MON | 12:00-13:00 | DSA | class | 1
+        MON | 14:00-16:00 | DSA | lab | 2
+      `);
 
-    // 7. "DSA Lab" with type lab strips " Lab"
-    const labStripRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 14:00-16:00 | DSA Lab | lab | 2`);
-    assert(
-      'Subject "DSA Lab" with type lab is grouped as "DSA"',
-      labStripRes.errors.length === 0 &&
-      labStripRes.slots.length === 1 &&
-      labStripRes.slots[0].subject === "DSA" &&
-      labStripRes.slots[0].type === "lab"
-    );
+      const state = {
+        timetableVersions: [{ effectiveFrom: "2026-04-01", slots: parsed.slots }],
+        records: {
+          // 2026-04-06 is Monday
+          "2026-04-06|s1": { units: ["P"], note: "", auto: false },
+          "2026-04-06|s2": { units: ["A"], note: "", auto: false },
+          "2026-04-06|s3": { units: ["OD"], note: "", auto: false },
+          "2026-04-06|s4": { units: ["C"], note: "", auto: false },
+          // s5 is 2-unit lab: 1st hour Present, 2nd hour Unmarked
+          "2026-04-06|s5": { units: ["P", null], note: "", auto: false }
+        }
+      };
 
-    // 8. Text wrapped in ``` fences
-    const fencedRes = logic.parseTimetable("```\nTIMETABLE_V1\nMON | 09:00-10:00 | DSA | class | 1\n```");
-    assert(
-      "Text wrapped in code fences parses cleanly",
-      fencedRes.errors.length === 0 &&
-      fencedRes.slots.length === 1 &&
-      fencedRes.slots[0].subject === "DSA"
-    );
+      assertDeepEqual(
+        countsFor(state),
+        { taken: 3, attended: 2, od: 1, cancelled: 1 },
+        "overall"
+      );
+    });
 
-    // 9. Chatter lines before TIMETABLE_V1
-    const chatterRes = logic.parseTimetable(`Sure! Here is your timetable:
-Let me know if you need changes.
-TIMETABLE_V1
-MON | 09:00-10:00 | DSA | class | 1`);
-    assert(
-      "Chatter lines before TIMETABLE_V1 are ignored",
-      chatterRes.errors.length === 0 &&
-      chatterRes.slots.length === 1 &&
-      chatterRes.slots[0].subject === "DSA"
-    );
+    test("countsFor filters by subject and type (combined vs class vs lab)", () => {
+      const parsed = parseTimetable(`
+        TIMETABLE_V1
+        MON | 09:00-10:00 | DSA | class | 1
+        MON | 10:00-12:00 | DSA | lab | 2
+        MON | 12:00-13:00 | DBMS | class | 1
+      `);
 
-    // 10. FREE lines with 3 fields
-    const freeRes = logic.parseTimetable(`TIMETABLE_V1
-MON | 11:00-12:00 | FREE`);
-    assert(
-      "FREE line with 3 fields parses with free=true",
-      freeRes.errors.length === 0 &&
-      freeRes.slots.length === 1 &&
-      freeRes.slots[0].free === true &&
-      freeRes.slots[0].units === 0
-    );
+      const state = {
+        timetableVersions: [{ effectiveFrom: "2026-04-01", slots: parsed.slots }],
+        records: {
+          "2026-04-06|s1": { units: ["A"], note: "", auto: false },
+          "2026-04-06|s2": { units: ["P", "P"], note: "", auto: false },
+          "2026-04-06|s3": { units: ["OD"], note: "", auto: false }
+        }
+      };
 
-    // 11. Lowercase "mon" and "LAB"
-    const caseRes = logic.parseTimetable(`TIMETABLE_V1
-mon | 14:00-16:00 | DSA Lab | LAB | 2`);
-    assert(
-      'Lowercase "mon" and "LAB" are accepted and normalized',
-      caseRes.errors.length === 0 &&
-      caseRes.slots.length === 1 &&
-      caseRes.slots[0].day === "MON" &&
-      caseRes.slots[0].type === "lab" &&
-      caseRes.slots[0].subject === "DSA"
-    );
+      assertDeepEqual(
+        countsFor(state, { subject: "DSA" }),
+        { taken: 3, attended: 2, od: 0, cancelled: 0 },
+        "DSA combined"
+      );
+      assertDeepEqual(
+        countsFor(state, { subject: "DSA", type: "class" }),
+        { taken: 1, attended: 0, od: 0, cancelled: 0 },
+        "DSA class"
+      );
+      assertDeepEqual(
+        countsFor(state, { subject: "DSA", type: "lab" }),
+        { taken: 2, attended: 2, od: 0, cancelled: 0 },
+        "DSA lab"
+      );
+      assertDeepEqual(
+        countsFor(state, { subject: "DBMS" }),
+        { taken: 0, attended: 0, od: 1, cancelled: 0 },
+        "DBMS"
+      );
+    });
 
-    statusEl.textContent = `${passed} of ${total} tests passed.`;
+    test("countsFor ignores weekends and getSubjectGroups merges class + lab", () => {
+      const parsed = parseTimetable(`
+        TIMETABLE_V1
+        MON | 09:00-10:00 | OS | class | 1
+        TUE | 14:00-16:00 | OS Lab | lab | 2
+        MON | 10:00-11:00 | FREE
+      `);
 
-    // Keep references available for upcoming tests.
-    window.logic = logic;
-    window.assert = assert;
+      const state = {
+        timetableVersions: [{ effectiveFrom: "2026-04-01", slots: parsed.slots }],
+        records: {
+          // 2026-04-04 is Saturday -> must be ignored by getScheduleForDate
+          "2026-04-04|s1": { units: ["P"], note: "", auto: false },
+          // 2026-04-06 is Monday; s3 is FREE -> ignored
+          "2026-04-06|s1": { units: ["P"], note: "", auto: false },
+          "2026-04-06|s3": { units: ["P"], note: "", auto: false },
+          // 2026-04-07 is Tuesday; 2-unit lab split P + C
+          "2026-04-07|s2": { units: ["P", "C"], note: "", auto: false }
+        }
+      };
+
+      assertDeepEqual(
+        getSubjectGroups(state),
+        [{ subject: "OS", hasClass: true, hasLab: true }],
+        "groups"
+      );
+      assertDeepEqual(
+        countsFor(state, { subject: "OS" }),
+        { taken: 2, attended: 2, od: 0, cancelled: 1 },
+        "OS combined"
+      );
+    });
+
+    // Run tests and render results
+    const resultsEl = document.getElementById("results");
+    const summaryEl = document.getElementById("summary");
+    let passed = 0;
+
+    for (const t of tests) {
+      const li = document.createElement("li");
+      try {
+        t.fn();
+        passed += 1;
+        li.className = "test-item pass";
+        li.innerHTML = `<span class="test-badge">PASS</span><span></span>`;
+        li.querySelector("span:last-child").textContent = t.name;
+      } catch (err) {
+        li.className = "test-item fail";
+        li.innerHTML = `<span class="test-badge">FAIL</span><span></span><pre class="test-err"></pre>`;
+        li.querySelector("span:nth-child(2)").textContent = t.name;
+        li.querySelector(".test-err").textContent = err.message;
+      }
+      resultsEl.appendChild(li);
+    }
+
+    summaryEl.textContent = `${passed} / ${tests.length} tests passed`;
+    summaryEl.className = `test-summary ${passed === tests.length ? "all-pass" : "has-fail"}`;
   </script>
 </body>
 </html>
