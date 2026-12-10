@@ -37,20 +37,156 @@
 </head>
 <body>
   <h1>Logic Tests</h1>
-  <p id="status" class="muted">Test runner ready. No tests yet.</p>
+  <p id="status" class="muted">Running tests...</p>
   <div id="results"></div>
 
   <script type="module">
     import * as logic from "./logic.js";
 
     const resultsEl = document.getElementById("results");
+    const statusEl = document.getElementById("status");
+    let passed = 0;
+    let total = 0;
 
     function assert(name, condition) {
+      total += 1;
+      if (condition) passed += 1;
       const div = document.createElement("div");
       div.className = "line " + (condition ? "pass" : "fail");
       div.textContent = (condition ? "PASS: " : "FAIL: ") + name;
       resultsEl.appendChild(div);
     }
+
+    // 1. Spec example
+    const specRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 09:00-10:00 | DSA | class | 1
+MON | 10:00-11:00 | Maths | class | 1
+MON | 11:00-12:00 | FREE
+MON | 14:00-16:00 | DSA | lab | 2
+TUE | 09:00-10:00 | English | class | 1
+TUE | 10:00-11:00 | Physics | class | 1`);
+    assert(
+      "Spec example parses 6 slots with no errors or warnings",
+      specRes.errors.length === 0 &&
+      specRes.warnings.length === 0 &&
+      specRes.slots.length === 6 &&
+      specRes.slots[3].subject === "DSA" &&
+      specRes.slots[3].type === "lab" &&
+      specRes.slots[3].units === 2
+    );
+
+    // 2. Unknown day "FUNDAY"
+    const fundayRes = logic.parseTimetable(`TIMETABLE_V1
+FUNDAY | 09:00-10:00 | DSA | class | 1`);
+    assert(
+      "Unknown day FUNDAY produces error on line 2",
+      fundayRes.errors.length === 1 &&
+      fundayRes.errors[0].line === 2 &&
+      fundayRes.slots.length === 0
+    );
+
+    // 3. Bad time "9-10"
+    const badTimeRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 9-10 | DSA | class | 1`);
+    assert(
+      "Bad time 9-10 produces error",
+      badTimeRes.errors.length === 1 &&
+      badTimeRes.errors[0].line === 2 &&
+      badTimeRes.slots.length === 0
+    );
+
+    // 4. End before start
+    const reverseTimeRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 11:00-10:00 | DSA | class | 1`);
+    assert(
+      "End before start produces error",
+      reverseTimeRes.errors.length === 1 &&
+      reverseTimeRes.errors[0].line === 2 &&
+      reverseTimeRes.slots.length === 0
+    );
+
+    // 5. Units 0, 7 and 1.5
+    const badUnitsRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 09:00-10:00 | DSA | class | 0
+MON | 10:00-11:00 | Maths | class | 7
+MON | 11:00-12:00 | Physics | class | 1.5`);
+    assert(
+      "Units 0, 7, and 1.5 all produce errors",
+      badUnitsRes.errors.length === 3 &&
+      badUnitsRes.errors[0].line === 2 &&
+      badUnitsRes.errors[1].line === 3 &&
+      badUnitsRes.errors[2].line === 4 &&
+      badUnitsRes.slots.length === 0
+    );
+
+    // 6. Overlapping slots (warnings, not blockers)
+    const overlapRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 09:00-10:30 | DSA | class | 1
+MON | 10:00-11:00 | Maths | class | 1`);
+    assert(
+      "Overlapping slots produce warning without blocking slots",
+      overlapRes.errors.length === 0 &&
+      overlapRes.warnings.length === 1 &&
+      overlapRes.warnings[0].line === 3 &&
+      overlapRes.slots.length === 2
+    );
+
+    // 7. "DSA Lab" with type lab strips " Lab"
+    const labStripRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 14:00-16:00 | DSA Lab | lab | 2`);
+    assert(
+      'Subject "DSA Lab" with type lab is grouped as "DSA"',
+      labStripRes.errors.length === 0 &&
+      labStripRes.slots.length === 1 &&
+      labStripRes.slots[0].subject === "DSA" &&
+      labStripRes.slots[0].type === "lab"
+    );
+
+    // 8. Text wrapped in ``` fences
+    const fencedRes = logic.parseTimetable("```\nTIMETABLE_V1\nMON | 09:00-10:00 | DSA | class | 1\n```");
+    assert(
+      "Text wrapped in code fences parses cleanly",
+      fencedRes.errors.length === 0 &&
+      fencedRes.slots.length === 1 &&
+      fencedRes.slots[0].subject === "DSA"
+    );
+
+    // 9. Chatter lines before TIMETABLE_V1
+    const chatterRes = logic.parseTimetable(`Sure! Here is your timetable:
+Let me know if you need changes.
+TIMETABLE_V1
+MON | 09:00-10:00 | DSA | class | 1`);
+    assert(
+      "Chatter lines before TIMETABLE_V1 are ignored",
+      chatterRes.errors.length === 0 &&
+      chatterRes.slots.length === 1 &&
+      chatterRes.slots[0].subject === "DSA"
+    );
+
+    // 10. FREE lines with 3 fields
+    const freeRes = logic.parseTimetable(`TIMETABLE_V1
+MON | 11:00-12:00 | FREE`);
+    assert(
+      "FREE line with 3 fields parses with free=true",
+      freeRes.errors.length === 0 &&
+      freeRes.slots.length === 1 &&
+      freeRes.slots[0].free === true &&
+      freeRes.slots[0].units === 0
+    );
+
+    // 11. Lowercase "mon" and "LAB"
+    const caseRes = logic.parseTimetable(`TIMETABLE_V1
+mon | 14:00-16:00 | DSA Lab | LAB | 2`);
+    assert(
+      'Lowercase "mon" and "LAB" are accepted and normalized',
+      caseRes.errors.length === 0 &&
+      caseRes.slots.length === 1 &&
+      caseRes.slots[0].day === "MON" &&
+      caseRes.slots[0].type === "lab" &&
+      caseRes.slots[0].subject === "DSA"
+    );
+
+    statusEl.textContent = `${passed} of ${total} tests passed.`;
 
     // Keep references available for upcoming tests.
     window.logic = logic;
