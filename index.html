@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#4B3FD8">
+  <title>Attendance Tracker</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="error-box" class="error-box" hidden role="alert"></div>
+
+  <script>
+    window.onerror = function (message, source, line) {
+      var box = document.getElementById("error-box");
+      if (!box) return;
+      box.hidden = false;
+      box.textContent = "Error: " + message + (line ? " (line " + line + ")" : "");
+    };
+  </script>
+
+  <main id="screen" class="screen" aria-live="polite"></main>
+
+  <nav class="tab-bar" aria-label="Main navigation">
+    <button type="button" class="tab-btn" data-tab="today" aria-pressed="true">
+      <span class="tab-icon" aria-hidden="true">📅</span>
+      <span class="tab-label">Today</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="timetable" aria-pressed="false">
+      <span class="tab-icon" aria-hidden="true">🗓️</span>
+      <span class="tab-label">Timetable</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="stats" aria-pressed="false">
+      <span class="tab-icon" aria-hidden="true">📊</span>
+      <span class="tab-label">Stats</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="settings" aria-pressed="false">
+      <span class="tab-icon" aria-hidden="true">⚙️</span>
+      <span class="tab-label">Settings</span>
+    </button>
+  </nav>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

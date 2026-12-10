@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance Tracker — Tests</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #FBF7F0;
+      color: #1E2230;
+      padding: 16px;
+      margin: 0;
+    }
+    h1 {
+      font-family: ui-serif, Georgia, serif;
+      margin-top: 0;
+    }
+    .line {
+      padding: 8px 12px;
+      border-radius: 8px;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    .pass {
+      background: rgba(47, 158, 110, 0.14);
+      color: #2F9E6E;
+    }
+    .fail {
+      background: rgba(229, 83, 61, 0.14);
+      color: #E5533D;
+    }
+    .muted {
+      color: #7A7F8C;
+    }
+  </style>
+</head>
+<body>
+  <h1>Logic Tests</h1>
+  <p id="status" class="muted">Test runner ready. No tests yet.</p>
+  <div id="results"></div>
+
+  <script type="module">
+    import * as logic from "./logic.js";
+
+    const resultsEl = document.getElementById("results");
+
+    function assert(name, condition) {
+      const div = document.createElement("div");
+      div.className = "line " + (condition ? "pass" : "fail");
+      div.textContent = (condition ? "PASS: " : "FAIL: ") + name;
+      resultsEl.appendChild(div);
+    }
+
+    // Keep references available for upcoming tests.
+    window.logic = logic;
+    window.assert = assert;
+  </script>
+</body>
+</html>
