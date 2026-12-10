@@ -2,6 +2,41 @@
 
 const VALID_DAYS = new Set(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]);
 const VALID_TYPES = new Set(["class", "lab"]);
+const WEEKDAY_CODES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday"
+];
+const MONTH_SHORT_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+
+export const SUBJECT_HIGHLIGHT_COLORS = [
+  { stripe: "#FFD966", tint: "rgba(255, 217, 102, 0.20)" },
+  { stripe: "#9FE0C5", tint: "rgba(159, 224, 197, 0.22)" },
+  { stripe: "#FFB8A8", tint: "rgba(255, 184, 168, 0.22)" },
+  { stripe: "#B9C8FF", tint: "rgba(185, 200, 255, 0.22)" },
+  { stripe: "#E6C2FF", tint: "rgba(230, 194, 255, 0.22)" },
+  { stripe: "#FFC98A", tint: "rgba(255, 201, 138, 0.22)" },
+  { stripe: "#A8E3F0", tint: "rgba(168, 227, 240, 0.22)" },
+  { stripe: "#D5E8A0", tint: "rgba(213, 232, 160, 0.22)" }
+];
 
 /**
  * Formats a Date object as a local "YYYY-MM-DD" string.
@@ -16,6 +51,154 @@ export function formatDateLocal(date) {
 
 export function todayDateStr() {
   return formatDateLocal(new Date());
+}
+
+/**
+ * Parses a local "YYYY-MM-DD" string into a Date at local midnight, or null if invalid.
+ */
+export function parseDateLocal(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ""));
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+export function addDays(dateStr, delta) {
+  const date = parseDateLocal(dateStr);
+  if (!date) return dateStr;
+  date.setDate(date.getDate() + delta);
+  return formatDateLocal(date);
+}
+
+export function getDayCode(dateStr) {
+  const date = parseDateLocal(dateStr);
+  if (!date) return "";
+  return WEEKDAY_CODES[date.getDay()];
+}
+
+export function formatTodayHeader(dateStr) {
+  const date = parseDateLocal(dateStr);
+  if (!date) {
+    return { weekday: "", dateLabel: String(dateStr || "") };
+  }
+  const weekday = WEEKDAY_NAMES[date.getDay()];
+  const dateLabel = `${date.getDate()} ${MONTH_SHORT_NAMES[date.getMonth()]} ${date.getFullYear()}`;
+  return { weekday, dateLabel };
+}
+
+export function recordKey(dateStr, slotId) {
+  return `${dateStr}|${slotId}`;
+}
+
+/**
+ * Single source of truth for what classes appear on dateStr.
+ * Step 2: timetable version lookup by weekday; weekends return "holiday".
+ */
+export function getScheduleForDate(state, dateStr) {
+  const dayCode = getDayCode(dateStr);
+  if (!dayCode) {
+    return { status: "invalid", label: "", dayCode: "", slots: [] };
+  }
+
+  if (dayCode === "SAT" || dayCode === "SUN") {
+    return { status: "holiday", label: "Weekend", dayCode, slots: [] };
+  }
+
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+  if (versions.length === 0) {
+    return { status: "no-timetable", label: "none", dayCode, slots: [] };
+  }
+
+  let activeVersion = null;
+  for (const version of versions) {
+    if (!version || !version.effectiveFrom || !Array.isArray(version.slots)) {
+      continue;
+    }
+    if (version.effectiveFrom <= dateStr) {
+      if (!activeVersion || version.effectiveFrom >= activeVersion.effectiveFrom) {
+        activeVersion = version;
+      }
+    }
+  }
+
+  if (!activeVersion) {
+    return { status: "no-timetable", label: "before-start", dayCode, slots: [] };
+  }
+
+  const slots = activeVersion.slots
+    .filter((slot) => slot.day === dayCode)
+    .slice()
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  return {
+    status: "classes",
+    label: "",
+    dayCode,
+    slots
+  };
+}
+
+/**
+ * Single source of truth for the effective status of one unit on dateStr.
+ * Returns { status: "P"|"A"|"OD"|"C"|null, auto: boolean }.
+ */
+export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
+  if (!slot || slot.free) {
+    return { status: null, auto: false };
+  }
+
+  const key = recordKey(dateStr, slot.id);
+  const record = state?.records?.[key];
+  const raw =
+    record && Array.isArray(record.units) ? record.units[unitIndex] ?? null : null;
+
+  if (raw === "P" || raw === "A" || raw === "OD" || raw === "C") {
+    return { status: raw, auto: Boolean(record.auto) };
+  }
+
+  return { status: null, auto: false };
+}
+
+/**
+ * Assigns highlighter colours to subjects in order of appearance.
+ */
+export function getSubjectColorMap(state) {
+  const map = new Map();
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+
+  let colorIdx = 0;
+  for (const version of versions) {
+    if (!version || !Array.isArray(version.slots)) continue;
+    for (const slot of version.slots) {
+      if (slot.free || !slot.subject) continue;
+      if (!map.has(slot.subject)) {
+        map.set(
+          slot.subject,
+          SUBJECT_HIGHLIGHT_COLORS[colorIdx % SUBJECT_HIGHLIGHT_COLORS.length]
+        );
+        colorIdx++;
+      }
+    }
+  }
+
+  return map;
 }
 
 function parseTimeRange(text) {

@@ -1,5 +1,14 @@
 import { load, save } from "./store.js";
-import { todayDateStr, parseTimetable } from "./logic.js";
+import {
+  todayDateStr,
+  addDays,
+  formatTodayHeader,
+  recordKey,
+  getScheduleForDate,
+  getEffectiveUnitStatus,
+  getSubjectColorMap,
+  parseTimetable
+} from "./logic.js";
 
 const AI_PROMPT = `I am attaching my college class timetable (image, PDF or text).
 Convert it into the exact format below and reply with ONLY the formatted
@@ -32,6 +41,14 @@ MON | 09:00-10:00 | DSA | class | 1
 MON | 10:00-11:00 | FREE
 MON | 14:00-16:00 | DSA | lab | 2`;
 
+const STATUS_LIST = ["P", "A", "OD", "C"];
+const STATUS_NAMES = {
+  P: "Present",
+  A: "Absent",
+  OD: "OD",
+  C: "Cancelled"
+};
+
 const TABS = {
   today: {
     eyebrow: "Daily Log",
@@ -61,8 +78,16 @@ const TABS = {
 
 let state = load();
 let activeTab = "today";
+let selectedDate = todayDateStr();
 let showImport = false;
 let importDraftText = "";
+
+// UI-only transient state for the Today screen
+const splitExpandedKeys = new Set();
+const openNoteKeys = new Set();
+let justStampedIds = new Set();
+let snackbarState = null;
+let snackbarTimer = null;
 
 const screenEl = document.getElementById("screen");
 const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
@@ -85,6 +110,576 @@ function copyTextFallback(text) {
   helper.select();
   document.execCommand("copy");
   document.body.removeChild(helper);
+}
+
+function cloneRecord(record) {
+  if (!record) return null;
+  return {
+    units: Array.isArray(record.units) ? record.units.slice() : [],
+    note: record.note || "",
+    auto: Boolean(record.auto)
+  };
+}
+
+function getSlotUnitStatuses(dateStr, slot) {
+  const result = [];
+  for (let i = 0; i < slot.units; i++) {
+    result.push(getEffectiveUnitStatus(state, dateStr, slot, i));
+  }
+  return result;
+}
+
+function getUniformStatus(unitStatuses) {
+  if (unitStatuses.length === 0) return null;
+  const first = unitStatuses[0].status;
+  if (!first) return null;
+  for (let i = 1; i < unitStatuses.length; i++) {
+    if (unitStatuses[i].status !== first) return null;
+  }
+  return first;
+}
+
+function hasMixedUnitStatuses(unitStatuses) {
+  if (unitStatuses.length <= 1) return false;
+  const first = unitStatuses[0].status;
+  for (let i = 1; i < unitStatuses.length; i++) {
+    if (unitStatuses[i].status !== first) return true;
+  }
+  return false;
+}
+
+function saveSlotRecord(key, units, note, auto) {
+  const allUnmarked = units.every((u) => u === null);
+  const cleanNote = note || "";
+  if (allUnmarked && !cleanNote) {
+    delete state.records[key];
+  } else {
+    state.records[key] = {
+      units,
+      note: cleanNote,
+      auto: Boolean(auto)
+    };
+  }
+  save(state);
+}
+
+function toggleSlotMergedStatus(dateStr, slot, targetStatus) {
+  const key = recordKey(dateStr, slot.id);
+  const existing = state.records[key];
+  const unitStatuses = getSlotUnitStatuses(dateStr, slot);
+  const uniform = getUniformStatus(unitStatuses);
+  const nextVal = uniform === targetStatus ? null : targetStatus;
+  const nextUnits = Array(slot.units).fill(nextVal);
+
+  saveSlotRecord(key, nextUnits, existing?.note || "", false);
+  if (nextVal) {
+    justStampedIds = new Set([`${slot.id}|all|${targetStatus}`]);
+  }
+}
+
+function toggleSlotSingleUnitStatus(dateStr, slot, unitIndex, targetStatus) {
+  const key = recordKey(dateStr, slot.id);
+  const existing = state.records[key];
+  const unitStatuses = getSlotUnitStatuses(dateStr, slot);
+  const nextUnits = unitStatuses.map((u) => u.status);
+  const current = nextUnits[unitIndex];
+  const nextVal = current === targetStatus ? null : targetStatus;
+  nextUnits[unitIndex] = nextVal;
+
+  saveSlotRecord(key, nextUnits, existing?.note || "", false);
+  if (nextVal) {
+    justStampedIds = new Set([`${slot.id}|${unitIndex}|${targetStatus}`]);
+  }
+}
+
+function getWholeDayUniformStatus(dateStr, classSlots) {
+  if (classSlots.length === 0) return null;
+  let common = null;
+  for (const slot of classSlots) {
+    const unitStatuses = getSlotUnitStatuses(dateStr, slot);
+    const slotUniform = getUniformStatus(unitStatuses);
+    if (!slotUniform) return null;
+    if (common === null) {
+      common = slotUniform;
+    } else if (common !== slotUniform) {
+      return null;
+    }
+  }
+  return common;
+}
+
+function clearSnackbar() {
+  if (snackbarTimer) {
+    clearTimeout(snackbarTimer);
+    snackbarTimer = null;
+  }
+  snackbarState = null;
+  const existingBar = document.getElementById("undo-snackbar");
+  if (existingBar) {
+    existingBar.remove();
+  }
+}
+
+function showUndoSnackbar(message, snapshots) {
+  clearSnackbar();
+  snackbarState = { message, snapshots };
+
+  const bar = document.createElement("div");
+  bar.id = "undo-snackbar";
+  bar.className = "snackbar";
+  bar.setAttribute("role", "status");
+  bar.innerHTML = `
+    <span class="snackbar-msg">${escapeHtml(message)}</span>
+    <button id="undo-whole-day-btn" type="button" class="snackbar-undo-btn">Undo</button>
+  `;
+  document.body.appendChild(bar);
+
+  document.getElementById("undo-whole-day-btn").addEventListener("click", () => {
+    if (!snackbarState) return;
+    for (const snap of snackbarState.snapshots) {
+      if (snap.prev) {
+        state.records[snap.key] = snap.prev;
+      } else {
+        delete state.records[snap.key];
+      }
+    }
+    save(state);
+    clearSnackbar();
+    renderScreen();
+  });
+
+  snackbarTimer = setTimeout(() => {
+    clearSnackbar();
+  }, 5000);
+}
+
+function applyWholeDayStatus(dateStr, classSlots, targetStatus) {
+  if (classSlots.length === 0) return;
+
+  const snapshots = classSlots.map((slot) => {
+    const key = recordKey(dateStr, slot.id);
+    return { key, prev: cloneRecord(state.records[key]) };
+  });
+
+  const currentUniform = getWholeDayUniformStatus(dateStr, classSlots);
+  const nextVal = currentUniform === targetStatus ? null : targetStatus;
+
+  const stampIds = new Set();
+  for (const slot of classSlots) {
+    const key = recordKey(dateStr, slot.id);
+    const existing = state.records[key];
+    const nextUnits = Array(slot.units).fill(nextVal);
+    saveSlotRecord(key, nextUnits, existing?.note || "", false);
+    if (nextVal) {
+      stampIds.add(`wholeday|${targetStatus}`);
+      stampIds.add(`${slot.id}|all|${targetStatus}`);
+      for (let i = 0; i < slot.units; i++) {
+        stampIds.add(`${slot.id}|${i}|${targetStatus}`);
+      }
+    }
+  }
+  justStampedIds = stampIds;
+
+  renderScreen();
+  const msg = nextVal
+    ? `Marked whole day as ${STATUS_NAMES[nextVal]}`
+    : "Cleared whole day attendance";
+  showUndoSnackbar(msg, snapshots);
+}
+
+function renderStampButtons(slotId, scope, currentStatus, isAuto, labelPrefix) {
+  return STATUS_LIST.map((code) => {
+    const isSelected = currentStatus === code;
+    const autoClass = isSelected && isAuto && code === "P" ? "is-auto" : "";
+    const animKey = `${slotId}|${scope}|${code}`;
+    const animClass = justStampedIds.has(animKey) ? "just-stamped" : "";
+    return `
+      <button
+        type="button"
+        class="stamp ${isSelected ? "is-selected" : ""} ${autoClass} ${animClass}"
+        data-status="${code}"
+        data-slot-id="${escapeHtml(slotId)}"
+        data-scope="${escapeHtml(String(scope))}"
+        aria-pressed="${isSelected ? "true" : "false"}"
+        aria-label="${escapeHtml(labelPrefix)} ${STATUS_NAMES[code]}"
+      >${code}</button>
+    `;
+  }).join("");
+}
+
+function renderTodayTab() {
+  const today = todayDateStr();
+  const header = formatTodayHeader(selectedDate);
+  const schedule = getScheduleForDate(state, selectedDate);
+  const colorMap = getSubjectColorMap(state);
+
+  const headerHtml = `
+    <header class="today-header">
+      <div class="today-nav-row">
+        <button id="prev-day-btn" type="button" class="day-arrow-btn" aria-label="Previous day">‹</button>
+        <div class="today-heading">
+          <p class="today-weekday">${escapeHtml(header.weekday)}</p>
+          <h1 class="today-date-title num">${escapeHtml(header.dateLabel)}</h1>
+        </div>
+        <button id="next-day-btn" type="button" class="day-arrow-btn" aria-label="Next day">›</button>
+      </div>
+      <div class="today-picker-row">
+        <input
+          id="today-date-picker"
+          type="date"
+          class="date-picker-input"
+          value="${escapeHtml(selectedDate)}"
+          aria-label="Choose date"
+        >
+        ${
+          selectedDate !== today
+            ? `<button id="jump-today-btn" type="button" class="pill-btn jump-today-btn">Today</button>`
+            : ""
+        }
+      </div>
+    </header>
+  `;
+
+  let bodyHtml = "";
+
+  if (schedule.status === "holiday") {
+    bodyHtml = `
+      <section class="card">
+        <h2 class="card-title">Holiday</h2>
+        <p class="muted">Weekend — no classes scheduled.</p>
+      </section>
+    `;
+  } else if (schedule.status === "no-timetable") {
+    if (schedule.label === "before-start") {
+      bodyHtml = `
+        <section class="card">
+          <p class="muted">No timetable active for this date yet.</p>
+        </section>
+      `;
+    } else {
+      bodyHtml = `
+        <section class="card">
+          <p class="muted" style="margin-bottom: 12px;">No timetable yet — import one to start marking attendance.</p>
+          <button id="go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Go to Timetable</button>
+        </section>
+      `;
+    }
+  } else if (schedule.slots.length === 0) {
+    bodyHtml = `
+      <section class="card">
+        <p class="muted">No classes scheduled for this day.</p>
+      </section>
+    `;
+  } else {
+    const classSlots = schedule.slots.filter((slot) => !slot.free);
+    let wholeDayHtml = "";
+
+    if (classSlots.length > 0) {
+      const wholeDayUniform = getWholeDayUniformStatus(selectedDate, classSlots);
+      const showWholeDayNote = wholeDayUniform === "A" || wholeDayUniform === "OD";
+      const firstNote =
+        state.records[recordKey(selectedDate, classSlots[0].id)]?.note || "";
+      const allSameNote = classSlots.every(
+        (slot) => (state.records[recordKey(selectedDate, slot.id)]?.note || "") === firstNote
+      );
+      const wholeDayNoteVal = allSameNote ? firstNote : "";
+
+      wholeDayHtml = `
+        <section class="card whole-day-card">
+          <div class="whole-day-row">
+            <span class="whole-day-label">Mark whole day</span>
+            <div class="stamp-row">
+              ${STATUS_LIST.map((code) => {
+                const isSelected = wholeDayUniform === code;
+                const animClass = justStampedIds.has(`wholeday|${code}`)
+                  ? "just-stamped"
+                  : "";
+                return `
+                  <button
+                    type="button"
+                    class="stamp whole-day-stamp ${isSelected ? "is-selected" : ""} ${animClass}"
+                    data-status="${code}"
+                    aria-pressed="${isSelected ? "true" : "false"}"
+                    aria-label="Mark whole day ${STATUS_NAMES[code]}"
+                  >${code}</button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+          ${
+            showWholeDayNote
+              ? `
+            <div class="note-row">
+              <input
+                id="whole-day-note-input"
+                type="text"
+                class="note-input"
+                value="${escapeHtml(wholeDayNoteVal)}"
+                placeholder="Note for all classes (optional)"
+                aria-label="Note for all classes"
+              >
+            </div>
+          `
+              : ""
+          }
+        </section>
+      `;
+    }
+
+    const cardsHtml = schedule.slots
+      .map((slot) => {
+        if (slot.free) {
+          return `
+            <section class="card class-card--free">
+              <div class="class-meta">
+                <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
+                <span>Free period</span>
+              </div>
+            </section>
+          `;
+        }
+
+        const key = recordKey(selectedDate, slot.id);
+        const record = state.records[key];
+        const noteText = record?.note || "";
+        const unitStatuses = getSlotUnitStatuses(selectedDate, slot);
+        const uniformStatus = getUniformStatus(unitStatuses);
+        const uniformAuto =
+          uniformStatus && unitStatuses.every((u) => u.auto) ? true : false;
+        const mixed = hasMixedUnitStatuses(unitStatuses);
+        const isSplit = slot.units > 1 && (splitExpandedKeys.has(key) || mixed);
+        const needsNote = unitStatuses.some(
+          (u) => u.status === "A" || u.status === "OD"
+        );
+        const showNoteField = needsNote || noteText.length > 0 || openNoteKeys.has(key);
+
+        const colors = colorMap.get(slot.subject) || {
+          stripe: "#4B3FD8",
+          tint: "#FFFFFF"
+        };
+
+        const splitToggleHtml =
+          slot.units > 1
+            ? `
+            <button
+              type="button"
+              class="split-btn"
+              data-split-key="${escapeHtml(key)}"
+              aria-pressed="${isSplit ? "true" : "false"}"
+              ${mixed ? 'disabled title="Units have different statuses"' : ""}
+            >${isSplit ? "Combined" : "Split"}</button>
+          `
+            : "";
+
+        let stampsHtml = "";
+        if (isSplit) {
+          stampsHtml = `
+            <div class="split-list">
+              ${unitStatuses
+                .map(
+                  (u, idx) => `
+                <div class="split-unit-row">
+                  <span class="split-unit-label num">Hour ${idx + 1}</span>
+                  <div class="stamp-row">
+                    ${renderStampButtons(
+                      slot.id,
+                      idx,
+                      u.status,
+                      u.auto,
+                      `Mark ${slot.subject} Hour ${idx + 1}`
+                    )}
+                  </div>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          `;
+        } else {
+          stampsHtml = `
+            <div class="stamp-row">
+              ${renderStampButtons(
+                slot.id,
+                "all",
+                uniformStatus,
+                uniformAuto,
+                `Mark ${slot.subject}`
+              )}
+            </div>
+          `;
+        }
+
+        const noteHtml = showNoteField
+          ? `
+          <div class="note-row">
+            <input
+              type="text"
+              class="note-input class-note-input"
+              data-slot-id="${escapeHtml(slot.id)}"
+              value="${escapeHtml(noteText)}"
+              placeholder="Add note (optional)"
+              aria-label="Note for ${escapeHtml(slot.subject)}"
+            >
+          </div>
+        `
+          : `
+          <button
+            type="button"
+            class="note-toggle-btn"
+            data-open-note-key="${escapeHtml(key)}"
+          >+ Add note</button>
+        `;
+
+        return `
+          <section
+            class="card class-card"
+            style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+          >
+            <div class="class-top">
+              <div class="class-meta">
+                <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
+                <span class="type-badge">${escapeHtml(slot.type)}</span>
+                <span class="num">${slot.units} unit${slot.units === 1 ? "" : "s"}</span>
+              </div>
+              ${splitToggleHtml}
+            </div>
+            <h2 class="class-subject">${escapeHtml(slot.subject)}</h2>
+            ${stampsHtml}
+            ${noteHtml}
+          </section>
+        `;
+      })
+      .join("");
+
+    bodyHtml = wholeDayHtml + cardsHtml;
+  }
+
+  screenEl.innerHTML = headerHtml + bodyHtml;
+  justStampedIds = new Set();
+
+  // Wire header date controls
+  document.getElementById("prev-day-btn").addEventListener("click", () => {
+    clearSnackbar();
+    selectedDate = addDays(selectedDate, -1);
+    renderScreen();
+  });
+
+  document.getElementById("next-day-btn").addEventListener("click", () => {
+    clearSnackbar();
+    selectedDate = addDays(selectedDate, 1);
+    renderScreen();
+  });
+
+  document.getElementById("today-date-picker").addEventListener("change", (e) => {
+    if (!e.target.value) return;
+    clearSnackbar();
+    selectedDate = e.target.value;
+    renderScreen();
+  });
+
+  const jumpTodayBtn = document.getElementById("jump-today-btn");
+  if (jumpTodayBtn) {
+    jumpTodayBtn.addEventListener("click", () => {
+      clearSnackbar();
+      selectedDate = todayDateStr();
+      renderScreen();
+    });
+  }
+
+  const goTimetableBtn = document.getElementById("go-timetable-btn");
+  if (goTimetableBtn) {
+    goTimetableBtn.addEventListener("click", () => {
+      activeTab = "timetable";
+      renderScreen();
+    });
+  }
+
+  if (schedule.status !== "classes") return;
+
+  const slotById = new Map(schedule.slots.map((s) => [s.id, s]));
+  const classSlots = schedule.slots.filter((s) => !s.free);
+
+  // Wire whole-day stamps
+  for (const btn of screenEl.querySelectorAll(".whole-day-stamp")) {
+    btn.addEventListener("click", () => {
+      applyWholeDayStatus(selectedDate, classSlots, btn.dataset.status);
+    });
+  }
+
+  // Wire whole-day note input (updates all class notes in place)
+  const wholeDayNoteInput = document.getElementById("whole-day-note-input");
+  if (wholeDayNoteInput) {
+    wholeDayNoteInput.addEventListener("input", (e) => {
+      const nextNote = e.target.value;
+      for (const slot of classSlots) {
+        const key = recordKey(selectedDate, slot.id);
+        const existing = state.records[key];
+        const units = existing?.units
+          ? existing.units.slice()
+          : Array(slot.units).fill(null);
+        saveSlotRecord(key, units, nextNote, Boolean(existing?.auto));
+      }
+      for (const input of screenEl.querySelectorAll(".class-note-input")) {
+        input.value = nextNote;
+      }
+    });
+  }
+
+  // Wire per-class / per-unit stamps
+  for (const btn of screenEl.querySelectorAll(".stamp:not(.whole-day-stamp)")) {
+    btn.addEventListener("click", () => {
+      const slot = slotById.get(btn.dataset.slotId);
+      if (!slot || slot.free) return;
+      const scope = btn.dataset.scope;
+      const targetStatus = btn.dataset.status;
+
+      if (scope === "all") {
+        toggleSlotMergedStatus(selectedDate, slot, targetStatus);
+      } else {
+        toggleSlotSingleUnitStatus(selectedDate, slot, Number(scope), targetStatus);
+      }
+      renderScreen();
+    });
+  }
+
+  // Wire Split toggles
+  for (const btn of screenEl.querySelectorAll(".split-btn")) {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.splitKey;
+      if (splitExpandedKeys.has(key)) {
+        splitExpandedKeys.delete(key);
+      } else {
+        splitExpandedKeys.add(key);
+      }
+      renderScreen();
+    });
+  }
+
+  // Wire "+ Add note" buttons
+  for (const btn of screenEl.querySelectorAll(".note-toggle-btn")) {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.openNoteKey;
+      openNoteKeys.add(key);
+      renderScreen();
+      const slotId = key.split("|")[1];
+      const input = screenEl.querySelector(`.class-note-input[data-slot-id="${slotId}"]`);
+      if (input) input.focus();
+    });
+  }
+
+  // Wire class note inputs (save without re-rendering so typing stays smooth)
+  for (const input of screenEl.querySelectorAll(".class-note-input")) {
+    input.addEventListener("input", (e) => {
+      const slot = slotById.get(input.dataset.slotId);
+      if (!slot) return;
+      const key = recordKey(selectedDate, slot.id);
+      const existing = state.records[key];
+      const units = existing?.units
+        ? existing.units.slice()
+        : Array(slot.units).fill(null);
+      saveSlotRecord(key, units, e.target.value, Boolean(existing?.auto));
+    });
+  }
 }
 
 function renderImportResults(containerEl, confirmBtn, parsed) {
@@ -304,6 +899,11 @@ function renderScreen() {
     btn.setAttribute("aria-pressed", String(isCurrent));
   }
 
+  if (activeTab === "today") {
+    renderTodayTab();
+    return;
+  }
+
   if (activeTab === "timetable") {
     if (showImport) {
       renderImportScreen();
@@ -336,6 +936,7 @@ for (const btn of tabButtons) {
   btn.addEventListener("click", () => {
     const nextTab = btn.dataset.tab;
     if (!nextTab || !TABS[nextTab]) return;
+    clearSnackbar();
     activeTab = nextTab;
     showImport = false;
     renderScreen();

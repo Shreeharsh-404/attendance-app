@@ -34,7 +34,7 @@ body {
 
 body {
   min-height: 100vh;
-  padding-bottom: 80px;
+  padding-bottom: 96px;
 }
 
 h1,
@@ -120,6 +120,394 @@ h3 {
 
 .pill-btn:active {
   transform: scale(0.97);
+}
+
+.pill-btn--accent {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: #FFFFFF;
+}
+
+/* Today screen date header */
+.today-header {
+  margin-bottom: 16px;
+}
+
+.today-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.today-heading {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+}
+
+.today-weekday {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.today-date-title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.15;
+}
+
+.day-arrow-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font-size: 22px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+.day-arrow-btn:active {
+  transform: scale(0.94);
+}
+
+.today-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.date-picker-input {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.jump-today-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Whole day card */
+.whole-day-card {
+  padding: 12px 16px;
+}
+
+.whole-day-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.whole-day-label {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+/* Class & free period cards */
+.class-card {
+  position: relative;
+  border-left: 4px solid var(--stripe-color, var(--accent));
+  background-color: var(--card-tint, var(--card));
+}
+
+.class-card--free {
+  border: 2px dotted var(--line);
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  padding: 12px 16px;
+}
+
+.class-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.class-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.type-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(30, 34, 48, 0.07);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.class-subject {
+  font-size: 20px;
+  margin: 0 0 12px;
+}
+
+.split-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.split-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.split-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Stamps */
+.stamp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.split-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.split-unit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.split-unit-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 56px;
+}
+
+.stamp {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.stamp:active {
+  transform: scale(0.92);
+}
+
+.stamp[data-status="P"] {
+  border-color: var(--present);
+  color: var(--present);
+}
+
+.stamp[data-status="A"] {
+  border-color: var(--absent);
+  color: var(--absent);
+}
+
+.stamp[data-status="OD"] {
+  border-color: var(--od);
+  color: var(--od);
+}
+
+.stamp[data-status="C"] {
+  border-color: var(--cancel);
+  color: var(--cancel);
+}
+
+.stamp.is-selected {
+  color: #FFFFFF;
+  transform: rotate(-4deg);
+}
+
+.stamp.is-selected:active {
+  transform: rotate(-4deg) scale(0.92);
+}
+
+.stamp.is-selected[data-status="P"] {
+  background-color: var(--present);
+  border-color: var(--present);
+}
+
+.stamp.is-selected[data-status="A"] {
+  background-color: var(--absent);
+  border-color: var(--absent);
+}
+
+.stamp.is-selected[data-status="OD"] {
+  background-color: var(--od);
+  border-color: var(--od);
+}
+
+.stamp.is-selected[data-status="C"] {
+  background-color: var(--cancel);
+  border-color: var(--cancel);
+}
+
+.stamp.is-auto {
+  border-style: dashed;
+  background-color: rgba(47, 158, 110, 0.14);
+  color: var(--present);
+  border-color: var(--present);
+}
+
+.stamp.just-stamped {
+  animation: stamp-press 150ms ease;
+}
+
+@keyframes stamp-press {
+  0% {
+    transform: scale(0.84) rotate(0deg);
+  }
+  65% {
+    transform: scale(1.06) rotate(-5deg);
+  }
+  100% {
+    transform: scale(1) rotate(-4deg);
+  }
+}
+
+/* Note area */
+.note-row {
+  margin-top: 12px;
+}
+
+.note-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.note-toggle-btn {
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Undo snackbar */
+.snackbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  width: calc(100% - 32px);
+  max-width: 508px;
+  background-color: var(--ink);
+  color: #FFFFFF;
+  border-radius: var(--radius);
+  padding: 8px 12px 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: 0 6px 18px rgba(30, 34, 48, 0.24);
+  animation: snackbar-in 160ms ease;
+}
+
+.snackbar-msg {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.snackbar-undo-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@keyframes snackbar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .tab-bar {
