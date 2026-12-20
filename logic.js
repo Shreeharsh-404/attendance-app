@@ -39,6 +39,24 @@ export const SUBJECT_HIGHLIGHT_COLORS = [
   { stripe: "#D5E8A0", tint: "rgba(213, 232, 160, 0.22)" }
 ];
 
+export const SAMPLE_TIMETABLE_TEXT = `TIMETABLE_V1
+MON | 09:00-10:00 | DSA | class | 1
+MON | 10:00-11:00 | Maths | class | 1
+MON | 11:00-12:00 | FREE
+MON | 14:00-16:00 | DSA | lab | 2
+TUE | 09:00-10:00 | DBMS | class | 1
+TUE | 10:00-11:00 | OS | class | 1
+TUE | 11:00-12:00 | Maths | class | 1
+WED | 09:00-10:00 | DSA | class | 1
+WED | 10:00-11:00 | OS | class | 1
+WED | 14:00-16:00 | DBMS | lab | 2
+THU | 09:00-10:00 | Maths | class | 1
+THU | 10:00-11:00 | DBMS | class | 1
+THU | 11:00-12:00 | FREE
+FRI | 09:00-10:00 | OS | class | 1
+FRI | 10:00-11:00 | DSA | class | 1
+FRI | 11:00-12:00 | English | class | 1`;
+
 /**
  * Formats a Date object as a local "YYYY-MM-DD" string.
  * Never uses toISOString() so local calendar dates never shift across timezones.
@@ -52,6 +70,13 @@ export function formatDateLocal(date) {
 
 export function todayDateStr() {
   return formatDateLocal(new Date());
+}
+
+export function currentTimeHHMM() {
+  const now = new Date();
+  const h = String(now.getHours()).padStart(2, "0");
+  const m = String(now.getMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
 }
 
 /**
@@ -75,6 +100,19 @@ export function parseDateLocal(dateStr) {
   }
 
   return date;
+}
+
+/**
+ * Returns the exact number of calendar days from fromDateStr to toDateStr.
+ * Uses UTC timestamps of local calendar parts so daylight-saving changes never skew the count.
+ */
+export function daysBetween(fromDateStr, toDateStr) {
+  const a = parseDateLocal(fromDateStr);
+  const b = parseDateLocal(toDateStr);
+  if (!a || !b) return 0;
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86400000);
 }
 
 export function addDays(dateStr, delta) {
@@ -143,6 +181,16 @@ function getWorkingDayEntry(state, dateStr) {
   const wd = state?.workingDays;
   if (!wd || typeof wd !== "object" || Array.isArray(wd)) return null;
   return wd[dateStr] || null;
+}
+
+function getSemesterStart(state) {
+  const raw = state?.semesterStart || state?.settings?.semesterStart || "";
+  return parseDateLocal(raw) ? raw : "";
+}
+
+function getLastTeachingDay(state) {
+  const raw = state?.lastTeachingDay || state?.settings?.lastTeachingDay || "";
+  return parseDateLocal(raw) ? raw : "";
 }
 
 function applySubstitutions(state, dateStr, slots) {
@@ -363,9 +411,18 @@ export function getMarkedDatesInRange(state, fromDate, toDate) {
 
 /**
  * Single source of truth for the effective status of one unit on dateStr.
+ * Handles explicit stamps and the auto-present rule (from semesterStart up to
+ * today after the configured cutoff time).
  * Returns { status: "P"|"A"|"OD"|"C"|null, auto: boolean }.
  */
-export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
+export function getEffectiveUnitStatus(
+  state,
+  dateStr,
+  slot,
+  unitIndex,
+  todayStr = todayDateStr(),
+  nowHHMM = currentTimeHHMM()
+) {
   if (!slot || slot.free) {
     return { status: null, auto: false };
   }
@@ -377,6 +434,24 @@ export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
 
   if (raw === "P" || raw === "A" || raw === "OD" || raw === "C") {
     return { status: raw, auto: Boolean(record.auto) };
+  }
+
+  const autoCfg = state?.autoPresent;
+  if (autoCfg && autoCfg.enabled) {
+    const semStart = getSemesterStart(state);
+    const lastDay = getLastTeachingDay(state);
+    const cutoff = /^\d{2}:\d{2}$/.test(String(autoCfg.time || ""))
+      ? autoCfg.time
+      : "17:00";
+
+    const afterStart = !semStart || dateStr >= semStart;
+    const withinEnd = !lastDay || dateStr <= lastDay;
+    const reachedAutoTime =
+      dateStr < todayStr || (dateStr === todayStr && nowHHMM >= cutoff);
+
+    if (afterStart && withinEnd && reachedAutoTime) {
+      return { status: "P", auto: true };
+    }
   }
 
   return { status: null, auto: false };
@@ -570,8 +645,9 @@ export function getWeekGridModel(state, weekStartStr) {
 }
 
 /**
- * Counts attendance units across all recorded dates using getScheduleForDate
- * and getEffectiveUnitStatus. Holiday dates are excluded automatically.
+ * Counts attendance units across all recorded dates (plus auto-present dates
+ * when enabled) using getScheduleForDate and getEffectiveUnitStatus.
+ * Respects semesterStart when set, and automatically excludes holidays.
  * filter can contain { subject, type }.
  * Returns { taken, attended, od, cancelled }.
  */
@@ -581,21 +657,50 @@ export function countsFor(state, filter = {}) {
   let od = 0;
   let cancelled = 0;
 
-  const records = state?.records;
-  if (!records || typeof records !== "object") {
-    return { taken, attended, od, cancelled };
-  }
+  const semStart = getSemesterStart(state);
+  const lastDay = getLastTeachingDay(state);
+  const today = todayDateStr();
+  const nowHHMM = currentTimeHHMM();
 
   const subjectFilter = filter?.subject || "";
   const typeFilter = filter?.type || "";
 
   const dates = new Set();
-  for (const key of Object.keys(records)) {
-    const sep = key.indexOf("|");
-    if (sep <= 0) continue;
-    const dateStr = key.slice(0, sep);
-    if (parseDateLocal(dateStr)) {
+  const records = state?.records;
+  if (records && typeof records === "object") {
+    for (const key of Object.keys(records)) {
+      const sep = key.indexOf("|");
+      if (sep <= 0) continue;
+      const dateStr = key.slice(0, sep);
+      if (!parseDateLocal(dateStr)) continue;
+      if (semStart && dateStr < semStart) continue;
       dates.add(dateStr);
+    }
+  }
+
+  if (state?.autoPresent?.enabled) {
+    let startScan = semStart;
+    if (!startScan) {
+      const versions = Array.isArray(state?.timetableVersions)
+        ? state.timetableVersions
+        : [];
+      for (const v of versions) {
+        if (v && parseDateLocal(v.effectiveFrom)) {
+          if (!startScan || v.effectiveFrom < startScan) {
+            startScan = v.effectiveFrom;
+          }
+        }
+      }
+    }
+    const endScan = lastDay && lastDay < today ? lastDay : today;
+    if (startScan && startScan <= endScan) {
+      let cur = startScan;
+      let guard = 0;
+      while (cur <= endScan && guard < 1000) {
+        guard += 1;
+        dates.add(cur);
+        cur = addDays(cur, 1);
+      }
     }
   }
 
@@ -609,7 +714,14 @@ export function countsFor(state, filter = {}) {
       if (typeFilter && slot.type !== typeFilter) continue;
 
       for (let i = 0; i < slot.units; i++) {
-        const { status } = getEffectiveUnitStatus(state, dateStr, slot, i);
+        const { status } = getEffectiveUnitStatus(
+          state,
+          dateStr,
+          slot,
+          i,
+          today,
+          nowHHMM
+        );
         if (status === "P") {
           taken += 1;
           attended += 1;
@@ -770,11 +882,19 @@ export function countRemainingUnits(
     return 0;
   }
 
+  const semStart = getSemesterStart(state);
+  const effectiveFrom = semStart && semStart > fromDateStr ? semStart : fromDateStr;
+  if (untilDateStr < effectiveFrom) {
+    return 0;
+  }
+
+  const today = todayDateStr();
+  const nowHHMM = currentTimeHHMM();
   const subjectFilter = filter?.subject || "";
   const typeFilter = filter?.type || "";
 
   let remaining = 0;
-  let cur = fromDateStr;
+  let cur = effectiveFrom;
   let guard = 0;
 
   while (cur <= untilDateStr && guard < 1000) {
@@ -787,7 +907,14 @@ export function countRemainingUnits(
         if (typeFilter && slot.type !== typeFilter) continue;
 
         for (let i = 0; i < slot.units; i++) {
-          const { status } = getEffectiveUnitStatus(state, cur, slot, i);
+          const { status } = getEffectiveUnitStatus(
+            state,
+            cur,
+            slot,
+            i,
+            today,
+            nowHHMM
+          );
           if (status === null) {
             remaining += 1;
           }
@@ -1177,7 +1304,6 @@ export function reconcileImportedSlots(state, existingSlots, importedSlots) {
     }
   };
 
-  // Pass 1: exact slot match
   runPass(
     (ex, imp) =>
       ex.day === imp.day &&
@@ -1188,7 +1314,6 @@ export function reconcileImportedSlots(state, existingSlots, importedSlots) {
       Boolean(ex.free) === Boolean(imp.free)
   );
 
-  // Pass 2: same day, time, and subject (e.g. type or units changed)
   runPass(
     (ex, imp) =>
       ex.day === imp.day &&
@@ -1197,7 +1322,6 @@ export function reconcileImportedSlots(state, existingSlots, importedSlots) {
       ex.subject === imp.subject
   );
 
-  // Pass 3: same day, subject, type, and free state (e.g. time shifted)
   runPass(
     (ex, imp) =>
       !ex.free &&
@@ -1207,7 +1331,6 @@ export function reconcileImportedSlots(state, existingSlots, importedSlots) {
       ex.type === imp.type
   );
 
-  // Pass 4: same day and time (e.g. subject renamed or swapped with FREE)
   runPass(
     (ex, imp) =>
       ex.day === imp.day && ex.start === imp.start && ex.end === imp.end
