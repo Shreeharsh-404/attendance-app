@@ -14,7 +14,15 @@ import {
   formatPct,
   isAtOrAboveTarget,
   getSubjectGroups,
-  parseTimetable
+  parseTimetable,
+  getLatestTimetableVersion,
+  sortTimetableSlots,
+  getNextSlotId,
+  getSlotOverlapWarning,
+  reconcileImportedSlots,
+  analyzeTimetableRewrite,
+  applyTimetableFromToday,
+  applyTimetableWholeSemester
 } from "./logic.js";
 
 const AI_PROMPT = `I am attaching my college class timetable (image, PDF or text).
@@ -56,13 +64,18 @@ const STATUS_NAMES = {
   C: "Cancelled"
 };
 
-const WEEKDAY_OPTIONS = [
+const ALL_DAYS = [
   { code: "MON", name: "Monday" },
   { code: "TUE", name: "Tuesday" },
   { code: "WED", name: "Wednesday" },
   { code: "THU", name: "Thursday" },
-  { code: "FRI", name: "Friday" }
+  { code: "FRI", name: "Friday" },
+  { code: "SAT", name: "Saturday" },
+  { code: "SUN", name: "Sunday" }
 ];
+const ALL_DAY_MAP = Object.fromEntries(ALL_DAYS.map((d) => [d.code, d.name]));
+
+const WEEKDAY_OPTIONS = ALL_DAYS.slice(0, 5);
 const WEEKDAY_MAP = Object.fromEntries(
   WEEKDAY_OPTIONS.map((item) => [item.code, item.name])
 );
@@ -134,6 +147,22 @@ let wdSlotSubject = "";
 let wdSlotUnits = "1";
 let wdFormError = "";
 
+// UI-only transient state for Timetable Editor & Save Dialog
+let showEditor = false;
+let editorDraftSlots = [];
+let editorDirty = false;
+let editorDayFilter = "ALL";
+let editorFormMode = null; // null | "add" | "edit"
+let editorEditingSlotId = null;
+let editorSlotDay = "MON";
+let editorSlotStart = "09:00";
+let editorSlotEnd = "10:00";
+let editorSlotType = "class";
+let editorSlotSubject = "";
+let editorSlotUnits = "1";
+let editorFormError = "";
+let editorSaveDialog = null; // null | { source: "editor"|"import", slots, scope: "from-today"|"whole-semester", impact }
+
 const screenEl = document.getElementById("screen");
 const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
 
@@ -182,6 +211,36 @@ function clearSubstitutionDraft() {
   subDraftType = "class";
   subDraftUnits = "1";
   subFormError = "";
+}
+
+function closeEditorSlotForm() {
+  editorFormMode = null;
+  editorEditingSlotId = null;
+  editorFormError = "";
+}
+
+function openTimetableEditor() {
+  const latest = getLatestTimetableVersion(state);
+  editorDraftSlots = latest
+    ? sortTimetableSlots(latest.slots).map((s) => ({ ...s }))
+    : [];
+  editorDirty = false;
+  editorDayFilter = "ALL";
+  closeEditorSlotForm();
+  editorSaveDialog = null;
+  showImport = false;
+  showEditor = true;
+}
+
+function openTimetableSaveDialog(slots, source) {
+  const cleanSlots = sortTimetableSlots(slots).map((s) => ({ ...s }));
+  const impact = analyzeTimetableRewrite(state, cleanSlots);
+  editorSaveDialog = {
+    source,
+    slots: cleanSlots,
+    scope: "from-today",
+    impact
+  };
 }
 
 function confirmHolidayOverExistingMarks(from, to) {
@@ -1392,6 +1451,164 @@ function renderStatsTab() {
   screenEl.innerHTML = headerHtml + overallCardHtml + groupCardsHtml;
 }
 
+function renderSaveDialogHtml() {
+  if (!editorSaveDialog) return "";
+
+  const { scope, impact } = editorSaveDialog;
+  const todayReadable = formatDateReadable(todayDateStr());
+  const totalRemoved = impact.totalRemovedMarks;
+
+  const breakdownParts = [];
+  if (impact.deletedSlotMarks > 0) {
+    breakdownParts.push(`${impact.deletedSlotMarks} from deleted slots`);
+  }
+  if (impact.reducedUnitMarks > 0) {
+    breakdownParts.push(`${impact.reducedUnitMarks} from reduced units`);
+  }
+  const breakdownText =
+    breakdownParts.length > 0 ? ` (${breakdownParts.join(", ")})` : "";
+
+  const removalNoteHtml =
+    totalRemoved > 0
+      ? `
+        <div class="dialog-warning-box num">
+          <strong>${totalRemoved} saved mark${
+          totalRemoved === 1 ? "" : "s"
+        } will be removed</strong>${escapeHtml(breakdownText)}.
+        </div>
+      `
+      : `
+        <p class="dialog-safe-note">
+          0 saved marks will be removed. Edited slots keep their marks.
+        </p>
+      `;
+
+  const confirmLabel =
+    scope === "whole-semester" && totalRemoved > 0
+      ? `Confirm & remove ${totalRemoved} mark${totalRemoved === 1 ? "" : "s"}`
+      : "Confirm save";
+
+  return `
+    <div id="save-dialog-backdrop" class="dialog-backdrop">
+      <section
+        class="card dialog-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="save-dialog-title"
+      >
+        <h2 id="save-dialog-title" class="card-title">How should this change apply?</h2>
+        <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
+          Choose whether to start a new version today or rewrite the whole semester.
+        </p>
+
+        <div class="dialog-choice-list">
+          <button
+            id="dialog-choice-from-today"
+            type="button"
+            class="dialog-choice-btn"
+            aria-pressed="${scope === "from-today" ? "true" : "false"}"
+          >
+            <span class="dialog-choice-title">From today onward</span>
+            <span class="dialog-choice-desc">
+              Past days keep the old timetable. New schedule applies from ${escapeHtml(
+                todayReadable
+              )}.
+            </span>
+          </button>
+
+          <button
+            id="dialog-choice-whole"
+            type="button"
+            class="dialog-choice-btn"
+            aria-pressed="${scope === "whole-semester" ? "true" : "false"}"
+          >
+            <span class="dialog-choice-title">Whole semester (rewrite past days)</span>
+            <span class="dialog-choice-desc">
+              Updates past days too. Slots that were only edited keep their marks.
+            </span>
+            ${removalNoteHtml}
+          </button>
+        </div>
+
+        <div class="btn-row" style="justify-content: flex-end; margin-top: 16px;">
+          <button id="dialog-cancel-btn" type="button" class="pill-btn">Cancel</button>
+          <button
+            id="dialog-confirm-btn"
+            type="button"
+            class="pill-btn ${
+              scope === "whole-semester" && totalRemoved > 0
+                ? "btn-danger-fill"
+                : "pill-btn--accent"
+            }"
+          >${escapeHtml(confirmLabel)}</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function wireSaveDialogEvents() {
+  if (!editorSaveDialog) return;
+
+  const backdrop = document.getElementById("save-dialog-backdrop");
+  const fromTodayBtn = document.getElementById("dialog-choice-from-today");
+  const wholeBtn = document.getElementById("dialog-choice-whole");
+  const cancelBtn = document.getElementById("dialog-cancel-btn");
+  const confirmBtn = document.getElementById("dialog-confirm-btn");
+
+  if (backdrop) {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) {
+        editorSaveDialog = null;
+        renderScreen();
+      }
+    });
+  }
+
+  if (fromTodayBtn) {
+    fromTodayBtn.addEventListener("click", () => {
+      editorSaveDialog.scope = "from-today";
+      renderScreen();
+    });
+  }
+
+  if (wholeBtn) {
+    wholeBtn.addEventListener("click", () => {
+      editorSaveDialog.scope = "whole-semester";
+      renderScreen();
+    });
+  }
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", () => {
+      editorSaveDialog = null;
+      renderScreen();
+    });
+  }
+
+  if (confirmBtn) {
+    confirmBtn.addEventListener("click", () => {
+      const { slots, scope, source } = editorSaveDialog;
+      const today = todayDateStr();
+      if (scope === "whole-semester") {
+        state = applyTimetableWholeSemester(state, slots, today);
+      } else {
+        state = applyTimetableFromToday(state, slots, today);
+      }
+      save(state);
+      editorSaveDialog = null;
+      if (source === "import") {
+        showImport = false;
+      } else {
+        showEditor = false;
+        editorDirty = false;
+        closeEditorSlotForm();
+      }
+      renderScreen();
+    });
+  }
+}
+
 function renderImportResults(containerEl, confirmBtn, parsed) {
   const { slots, errors, warnings } = parsed;
   confirmBtn.disabled = errors.length > 0 || slots.length === 0;
@@ -1515,6 +1732,7 @@ function renderImportScreen() {
         </button>
       </div>
     </section>
+    ${renderSaveDialogHtml()}
   `;
 
   const backBtn = document.getElementById("back-btn");
@@ -1529,6 +1747,7 @@ function renderImportScreen() {
   confirmBtn.style.opacity = confirmBtn.disabled ? "0.45" : "1";
 
   backBtn.addEventListener("click", () => {
+    editorSaveDialog = null;
     showImport = false;
     renderScreen();
   });
@@ -1558,16 +1777,522 @@ function renderImportScreen() {
     if (latestParsed.errors.length > 0 || latestParsed.slots.length === 0) {
       return;
     }
-    state.timetableVersions = [
-      {
-        effectiveFrom: todayDateStr(),
-        slots: latestParsed.slots
-      }
-    ];
-    save(state);
-    showImport = false;
+    const latest = getLatestTimetableVersion(state);
+    const reconciled = reconcileImportedSlots(
+      state,
+      latest ? latest.slots : [],
+      latestParsed.slots
+    );
+    openTimetableSaveDialog(reconciled, "import");
     renderScreen();
   });
+
+  wireSaveDialogEvents();
+}
+
+function renderEditorSlotFormHtml(subjectSuggestions) {
+  const isAdd = editorFormMode === "add";
+  const candidate = {
+    day: editorSlotDay,
+    start: editorSlotStart,
+    end: editorSlotEnd,
+    free: editorSlotType === "free"
+  };
+  const overlapWarning =
+    editorSlotStart && editorSlotEnd && editorSlotEnd > editorSlotStart
+      ? getSlotOverlapWarning(editorDraftSlots, candidate, editorEditingSlotId)
+      : "";
+
+  const datalistHtml =
+    subjectSuggestions.length > 0
+      ? `
+        <datalist id="editor-subject-suggestions">
+          ${subjectSuggestions
+            .map((subj) => `<option value="${escapeHtml(subj)}">`)
+            .join("")}
+        </datalist>
+      `
+      : "";
+
+  return `
+    <section class="card editor-form-card">
+      <h2 class="card-title">${isAdd ? "Add slot" : "Edit slot"}</h2>
+      <div class="field-group">
+        <label class="field-label" for="ed-slot-day">Day</label>
+        <select id="ed-slot-day" class="select-input">
+          ${ALL_DAYS.map(
+            (d) => `
+            <option value="${d.code}" ${editorSlotDay === d.code ? "selected" : ""}>
+              ${d.name} (${d.code})
+            </option>
+          `
+          ).join("")}
+        </select>
+      </div>
+
+      <div class="form-grid-2 field-group">
+        <div>
+          <label class="field-label" for="ed-slot-start">Start time</label>
+          <input
+            id="ed-slot-start"
+            type="time"
+            class="text-input num"
+            value="${escapeHtml(editorSlotStart)}"
+          >
+        </div>
+        <div>
+          <label class="field-label" for="ed-slot-end">End time</label>
+          <input
+            id="ed-slot-end"
+            type="time"
+            class="text-input num"
+            value="${escapeHtml(editorSlotEnd)}"
+          >
+        </div>
+      </div>
+
+      <div class="form-grid-2 field-group">
+        <div>
+          <label class="field-label" for="ed-slot-type">Type</label>
+          <select id="ed-slot-type" class="select-input">
+            <option value="class" ${editorSlotType === "class" ? "selected" : ""}>Class</option>
+            <option value="lab" ${editorSlotType === "lab" ? "selected" : ""}>Lab</option>
+            <option value="free" ${editorSlotType === "free" ? "selected" : ""}>Free period</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="ed-slot-units">Units</label>
+          <input
+            id="ed-slot-units"
+            type="number"
+            min="1"
+            max="6"
+            class="text-input num"
+            value="${escapeHtml(editorSlotUnits)}"
+            ${editorSlotType === "free" ? "disabled" : ""}
+          >
+        </div>
+      </div>
+
+      ${
+        editorSlotType !== "free"
+          ? `
+            <div class="field-group">
+              <label class="field-label" for="ed-slot-subject">Subject</label>
+              <input
+                id="ed-slot-subject"
+                type="text"
+                class="text-input"
+                list="editor-subject-suggestions"
+                placeholder="e.g. DSA"
+                value="${escapeHtml(editorSlotSubject)}"
+              >
+              ${datalistHtml}
+            </div>
+          `
+          : ""
+      }
+
+      ${
+        overlapWarning
+          ? `<p class="form-warning">${escapeHtml(overlapWarning)}</p>`
+          : ""
+      }
+      ${
+        editorFormError
+          ? `<p class="form-error">${escapeHtml(editorFormError)}</p>`
+          : ""
+      }
+
+      <div class="btn-row">
+        <button id="ed-apply-slot-btn" type="button" class="pill-btn pill-btn--accent btn-sm">
+          ${isAdd ? "Add to draft" : "Update slot"}
+        </button>
+        <button id="ed-cancel-slot-btn" type="button" class="pill-btn btn-sm">Cancel</button>
+      </div>
+    </section>
+  `;
+}
+
+function renderTimetableEditorScreen() {
+  const sortedDraft = sortTimetableSlots(editorDraftSlots);
+  const draftColorMap = getSubjectColorMap({
+    timetableVersions: [{ effectiveFrom: "0000-01-01", slots: sortedDraft }]
+  });
+  const subjectSuggestions = Array.from(draftColorMap.keys());
+
+  const visibleSlots =
+    editorDayFilter === "ALL"
+      ? sortedDraft
+      : sortedDraft.filter((s) => s.day === editorDayFilter);
+
+  const dayFilterHtml = `
+    <div class="day-filter-row" role="group" aria-label="Filter by day">
+      <button
+        type="button"
+        class="day-filter-btn"
+        data-day="ALL"
+        aria-pressed="${editorDayFilter === "ALL" ? "true" : "false"}"
+      >All</button>
+      ${ALL_DAYS.map(
+        (d) => `
+        <button
+          type="button"
+          class="day-filter-btn"
+          data-day="${d.code}"
+          aria-pressed="${editorDayFilter === d.code ? "true" : "false"}"
+        >${d.code}</button>
+      `
+      ).join("")}
+    </div>
+  `;
+
+  let slotsListHtml = "";
+  if (visibleSlots.length === 0) {
+    slotsListHtml = `
+      <section class="card">
+        <p class="muted">
+          ${
+            sortedDraft.length === 0
+              ? "No slots yet — tap + Add slot to create your timetable."
+              : `No slots on ${ALL_DAY_MAP[editorDayFilter] || editorDayFilter}.`
+          }
+        </p>
+      </section>
+    `;
+  } else {
+    const groups = new Map();
+    for (const slot of visibleSlots) {
+      if (!groups.has(slot.day)) groups.set(slot.day, []);
+      groups.get(slot.day).push(slot);
+    }
+
+    slotsListHtml = Array.from(groups.entries())
+      .map(([dayCode, daySlots]) => {
+        const cards = daySlots
+          .map((slot) => {
+            if (editorFormMode === "edit" && editorEditingSlotId === slot.id) {
+              return renderEditorSlotFormHtml(subjectSuggestions);
+            }
+
+            if (slot.free) {
+              return `
+                <section class="card class-card--free tt-editor-card">
+                  <div class="tt-editor-row">
+                    <div class="tt-editor-info">
+                      <div class="class-meta">
+                        <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
+                        <span>Free period</span>
+                      </div>
+                    </div>
+                    <div class="item-actions">
+                      <button
+                        type="button"
+                        class="pill-btn btn-sm ed-edit-btn"
+                        data-slot-id="${escapeHtml(slot.id)}"
+                      >Edit</button>
+                      <button
+                        type="button"
+                        class="pill-btn btn-sm btn-danger-outline ed-delete-btn"
+                        data-slot-id="${escapeHtml(slot.id)}"
+                      >Delete</button>
+                    </div>
+                  </div>
+                </section>
+              `;
+            }
+
+            const colors = draftColorMap.get(slot.subject) || {
+              stripe: "#4B3FD8",
+              tint: "#FFFFFF"
+            };
+
+            return `
+              <section
+                class="card class-card tt-editor-card"
+                style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+              >
+                <div class="tt-editor-row">
+                  <div class="tt-editor-info">
+                    <div class="class-meta">
+                      <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
+                      <span class="type-badge">${escapeHtml(slot.type)}</span>
+                      <span class="num">${slot.units} unit${slot.units === 1 ? "" : "s"}</span>
+                    </div>
+                    <h3 class="tt-slot-subject">${escapeHtml(slot.subject)}</h3>
+                  </div>
+                  <div class="item-actions">
+                    <button
+                      type="button"
+                      class="pill-btn btn-sm ed-edit-btn"
+                      data-slot-id="${escapeHtml(slot.id)}"
+                    >Edit</button>
+                    <button
+                      type="button"
+                      class="pill-btn btn-sm btn-danger-outline ed-delete-btn"
+                      data-slot-id="${escapeHtml(slot.id)}"
+                    >Delete</button>
+                  </div>
+                </div>
+              </section>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="tt-day-section">
+            <h2 class="tt-day-heading">${escapeHtml(ALL_DAY_MAP[dayCode] || dayCode)}</h2>
+            ${cards}
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  const saveDisabled = sortedDraft.length === 0 || editorFormMode !== null;
+
+  screenEl.innerHTML = `
+    <header class="screen-header">
+      <p class="eyebrow">Timetable Setup</p>
+      <h1 class="screen-title">Edit Timetable</h1>
+    </header>
+
+    <section class="card editor-toolbar">
+      <div class="btn-row" style="justify-content: space-between;">
+        <button id="ed-back-btn" type="button" class="pill-btn btn-sm">Back</button>
+        <div class="btn-row">
+          <button id="ed-add-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
+          <button
+            id="ed-save-btn"
+            type="button"
+            class="pill-btn pill-btn--accent btn-sm"
+            ${saveDisabled ? "disabled" : ""}
+          >Save timetable</button>
+        </div>
+      </div>
+      <p class="muted num" style="font-size: 13px; margin-top: 8px;">
+        ${sortedDraft.length} slot${sortedDraft.length === 1 ? "" : "s"}${
+          editorDirty ? " · Unsaved edits" : ""
+        }${editorFormMode ? " · Finish or cancel the open slot first" : ""}
+      </p>
+    </section>
+
+    ${editorFormMode === "add" ? renderEditorSlotFormHtml(subjectSuggestions) : ""}
+    ${dayFilterHtml}
+    ${slotsListHtml}
+
+    ${
+      sortedDraft.length > 0
+        ? `
+          <div style="margin-top: 8px;">
+            <button
+              id="ed-save-bottom-btn"
+              type="button"
+              class="pill-btn pill-btn--accent"
+              style="width: 100%;"
+              ${saveDisabled ? "disabled" : ""}
+            >Save timetable</button>
+          </div>
+        `
+        : ""
+    }
+
+    ${renderSaveDialogHtml()}
+  `;
+
+  document.getElementById("ed-back-btn").addEventListener("click", () => {
+    if (editorDirty) {
+      const ok = window.confirm("Discard unsaved timetable changes?");
+      if (!ok) return;
+    }
+    editorSaveDialog = null;
+    closeEditorSlotForm();
+    showEditor = false;
+    editorDirty = false;
+    renderScreen();
+  });
+
+  document.getElementById("ed-add-btn").addEventListener("click", () => {
+    editorFormMode = "add";
+    editorEditingSlotId = null;
+    editorSlotDay = editorDayFilter !== "ALL" ? editorDayFilter : "MON";
+    editorSlotStart = "09:00";
+    editorSlotEnd = "10:00";
+    editorSlotType = "class";
+    editorSlotSubject = "";
+    editorSlotUnits = "1";
+    editorFormError = "";
+    renderScreen();
+    const subjectEl = document.getElementById("ed-slot-subject");
+    if (subjectEl) subjectEl.focus();
+  });
+
+  const handleSaveClick = () => {
+    if (saveDisabled) return;
+    openTimetableSaveDialog(sortedDraft, "editor");
+    renderScreen();
+  };
+
+  document.getElementById("ed-save-btn").addEventListener("click", handleSaveClick);
+  const saveBottomBtn = document.getElementById("ed-save-bottom-btn");
+  if (saveBottomBtn) {
+    saveBottomBtn.addEventListener("click", handleSaveClick);
+  }
+
+  for (const btn of screenEl.querySelectorAll(".day-filter-btn")) {
+    btn.addEventListener("click", () => {
+      editorDayFilter = btn.dataset.day || "ALL";
+      renderScreen();
+    });
+  }
+
+  for (const btn of screenEl.querySelectorAll(".ed-edit-btn")) {
+    btn.addEventListener("click", () => {
+      const slot = editorDraftSlots.find((s) => s.id === btn.dataset.slotId);
+      if (!slot) return;
+      editorFormMode = "edit";
+      editorEditingSlotId = slot.id;
+      editorSlotDay = slot.day;
+      editorSlotStart = slot.start;
+      editorSlotEnd = slot.end;
+      editorSlotType = slot.free ? "free" : slot.type === "lab" ? "lab" : "class";
+      editorSlotSubject = slot.free ? "" : slot.subject;
+      editorSlotUnits = String(slot.units > 0 ? slot.units : 1);
+      editorFormError = "";
+      renderScreen();
+    });
+  }
+
+  for (const btn of screenEl.querySelectorAll(".ed-delete-btn")) {
+    btn.addEventListener("click", () => {
+      const targetId = btn.dataset.slotId;
+      editorDraftSlots = editorDraftSlots.filter((s) => s.id !== targetId);
+      if (editorEditingSlotId === targetId) {
+        closeEditorSlotForm();
+      }
+      editorDirty = true;
+      renderScreen();
+    });
+  }
+
+  // Wire inline Add/Edit slot form if open
+  if (editorFormMode) {
+    const dayEl = document.getElementById("ed-slot-day");
+    const startEl = document.getElementById("ed-slot-start");
+    const endEl = document.getElementById("ed-slot-end");
+    const typeEl = document.getElementById("ed-slot-type");
+    const unitsEl = document.getElementById("ed-slot-units");
+    const subjectEl = document.getElementById("ed-slot-subject");
+    const applyBtn = document.getElementById("ed-apply-slot-btn");
+    const cancelBtn = document.getElementById("ed-cancel-slot-btn");
+
+    if (dayEl) {
+      dayEl.addEventListener("change", (e) => {
+        editorSlotDay = e.target.value;
+        editorFormError = "";
+        renderScreen();
+      });
+    }
+    if (startEl) {
+      startEl.addEventListener("change", (e) => {
+        editorSlotStart = e.target.value;
+        editorFormError = "";
+        renderScreen();
+      });
+    }
+    if (endEl) {
+      endEl.addEventListener("change", (e) => {
+        editorSlotEnd = e.target.value;
+        editorFormError = "";
+        renderScreen();
+      });
+    }
+    if (typeEl) {
+      typeEl.addEventListener("change", (e) => {
+        editorSlotType = e.target.value;
+        if (editorSlotType !== "free" && (!editorSlotUnits || Number(editorSlotUnits) < 1)) {
+          editorSlotUnits = "1";
+        }
+        editorFormError = "";
+        renderScreen();
+      });
+    }
+    if (unitsEl) {
+      unitsEl.addEventListener("input", (e) => {
+        editorSlotUnits = e.target.value;
+        editorFormError = "";
+      });
+    }
+    if (subjectEl) {
+      subjectEl.addEventListener("input", (e) => {
+        editorSlotSubject = e.target.value;
+        editorFormError = "";
+      });
+    }
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => {
+        closeEditorSlotForm();
+        renderScreen();
+      });
+    }
+    if (applyBtn) {
+      applyBtn.addEventListener("click", () => {
+        editorFormError = "";
+        if (!editorSlotStart || !editorSlotEnd || editorSlotEnd <= editorSlotStart) {
+          editorFormError = "End time must be after start time.";
+          renderScreen();
+          return;
+        }
+
+        const isFree = editorSlotType === "free";
+        const subject = isFree ? "FREE" : editorSlotSubject.trim();
+        if (!isFree && !subject) {
+          editorFormError = "Please enter a subject name.";
+          renderScreen();
+          return;
+        }
+
+        let units = 0;
+        if (!isFree) {
+          units = Number(editorSlotUnits);
+          if (!Number.isInteger(units) || units < 1 || units > 6) {
+            editorFormError = "Units must be a whole number from 1 to 6.";
+            renderScreen();
+            return;
+          }
+        }
+
+        const nextSlot = {
+          id:
+            editorFormMode === "edit" && editorEditingSlotId
+              ? editorEditingSlotId
+              : getNextSlotId(state, editorDraftSlots),
+          day: editorSlotDay,
+          start: editorSlotStart,
+          end: editorSlotEnd,
+          subject,
+          type: isFree ? "free" : editorSlotType,
+          units,
+          free: isFree
+        };
+
+        if (editorFormMode === "edit" && editorEditingSlotId) {
+          editorDraftSlots = editorDraftSlots.map((s) =>
+            s.id === editorEditingSlotId ? nextSlot : s
+          );
+        } else {
+          editorDraftSlots.push(nextSlot);
+        }
+
+        editorDraftSlots = sortTimetableSlots(editorDraftSlots);
+        editorDirty = true;
+        closeEditorSlotForm();
+        renderScreen();
+      });
+    }
+  }
+
+  wireSaveDialogEvents();
 }
 
 function getNextCustomSlotId(slots) {
@@ -1583,16 +2308,69 @@ function getNextCustomSlotId(slots) {
 
 function renderTimetableTab() {
   const versions = Array.isArray(state.timetableVersions) ? state.timetableVersions : [];
-  const latest = versions[versions.length - 1];
+  const latest = getLatestTimetableVersion(state);
   const slotCount = latest && Array.isArray(latest.slots) ? latest.slots.length : 0;
+  const colorMap = getSubjectColorMap(state);
 
   const summaryHtml = latest
     ? `<p class="muted" style="margin: 0 0 12px;">
          Saved timetable has <strong style="color: var(--ink);">${slotCount}</strong> slot${
            slotCount === 1 ? "" : "s"
-         } (effective from <span class="num">${escapeHtml(latest.effectiveFrom)}</span>).
+         } (effective from <span class="num">${escapeHtml(latest.effectiveFrom)}</span>${
+           versions.length > 1 ? ` · ${versions.length} versions` : ""
+         }).
        </p>`
     : `<p class="muted" style="margin: 0 0 12px;">No timetable imported yet.</p>`;
+
+  let weeklyPreviewHtml = "";
+  if (latest && latest.slots.length > 0) {
+    const sorted = sortTimetableSlots(latest.slots);
+    const byDay = new Map();
+    for (const s of sorted) {
+      if (!byDay.has(s.day)) byDay.set(s.day, []);
+      byDay.get(s.day).push(s);
+    }
+
+    weeklyPreviewHtml = `
+      <div class="tt-preview-list">
+        ${Array.from(byDay.entries())
+          .map(
+            ([dayCode, daySlots]) => `
+            <div class="tt-preview-day">
+              <p class="tt-preview-day-label">${escapeHtml(ALL_DAY_MAP[dayCode] || dayCode)}</p>
+              ${daySlots
+                .map((s) => {
+                  const colors = colorMap.get(s.subject) || {
+                    stripe: "#4B3FD8",
+                    tint: "#FFFFFF"
+                  };
+                  if (s.free) {
+                    return `
+                      <div class="tt-preview-slot tt-preview-slot--free">
+                        <span class="num">${escapeHtml(s.start)}–${escapeHtml(s.end)}</span>
+                        <span class="muted">Free period</span>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <div
+                      class="tt-preview-slot"
+                      style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+                    >
+                      <span class="tt-preview-time num">${escapeHtml(s.start)}–${escapeHtml(s.end)}</span>
+                      <span class="tt-preview-subj">${escapeHtml(s.subject)}</span>
+                      <span class="tt-preview-meta num">${escapeHtml(s.type)} · ${s.units}u</span>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          )
+          .join("")}
+      </div>
+    `;
+  }
 
   const workingDays = ensureWorkingDaysMap();
   const workingEntries = Object.keys(workingDays)
@@ -1763,9 +2541,15 @@ function renderTimetableTab() {
     <section class="card">
       <h2 class="card-title">${TABS.timetable.cardTitle}</h2>
       ${summaryHtml}
-      <button id="open-import-btn" type="button" class="pill-btn pill-btn--accent">
-        Import timetable
-      </button>
+      <div class="btn-row">
+        <button id="open-editor-btn" type="button" class="pill-btn pill-btn--accent">
+          ${latest ? "Edit timetable" : "Create manually"}
+        </button>
+        <button id="open-import-btn" type="button" class="pill-btn">
+          ${latest ? "Re-import Format X" : "Import timetable"}
+        </button>
+      </div>
+      ${weeklyPreviewHtml}
     </section>
 
     <section class="card">
@@ -1813,7 +2597,14 @@ function renderTimetableTab() {
     </section>
   `;
 
+  document.getElementById("open-editor-btn").addEventListener("click", () => {
+    openTimetableEditor();
+    renderScreen();
+  });
+
   document.getElementById("open-import-btn").addEventListener("click", () => {
+    showEditor = false;
+    editorSaveDialog = null;
     showImport = true;
     renderScreen();
   });
@@ -2174,6 +2965,8 @@ function renderScreen() {
   if (activeTab === "timetable") {
     if (showImport) {
       renderImportScreen();
+    } else if (showEditor) {
+      renderTimetableEditorScreen();
     } else {
       renderTimetableTab();
     }
@@ -2196,6 +2989,8 @@ for (const btn of tabButtons) {
     clearSubstitutionDraft();
     activeTab = nextTab;
     showImport = false;
+    showEditor = false;
+    editorSaveDialog = null;
     showMarkHolidayForm = false;
     renderScreen();
   });

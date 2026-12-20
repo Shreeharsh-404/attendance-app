@@ -3,6 +3,7 @@
 const VALID_DAYS = new Set(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]);
 const VALID_TYPES = new Set(["class", "lab"]);
 const WEEKDAY_CODES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const DAY_ORDER = { MON: 0, TUE: 1, WED: 2, THU: 3, FRI: 4, SAT: 5, SUN: 6 };
 const WEEKDAY_NAMES = [
   "Sunday",
   "Monday",
@@ -688,4 +689,421 @@ export function parseTimetable(text) {
   }
 
   return { slots, errors, warnings };
+}
+
+/**
+ * Returns the timetable version with the latest effectiveFrom date, or null.
+ */
+export function getLatestTimetableVersion(state) {
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+  let latest = null;
+  for (const v of versions) {
+    if (!v || !v.effectiveFrom || !Array.isArray(v.slots)) continue;
+    if (!latest || v.effectiveFrom >= latest.effectiveFrom) {
+      latest = v;
+    }
+  }
+  return latest;
+}
+
+export function sortTimetableSlots(slots) {
+  return (Array.isArray(slots) ? slots : []).slice().sort((a, b) => {
+    const dayDiff = (DAY_ORDER[a.day] ?? 99) - (DAY_ORDER[b.day] ?? 99);
+    if (dayDiff !== 0) return dayDiff;
+    return String(a.start || "").localeCompare(String(b.start || ""));
+  });
+}
+
+function getMaxSlotNumber(state, extraSlots = []) {
+  let maxNum = 0;
+  const checkId = (id) => {
+    const match = /^s(\d+)$/.exec(String(id || ""));
+    if (match) {
+      maxNum = Math.max(maxNum, Number(match[1]));
+    }
+  };
+
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+  for (const v of versions) {
+    if (!v || !Array.isArray(v.slots)) continue;
+    for (const s of v.slots) checkId(s?.id);
+  }
+
+  for (const s of extraSlots) checkId(s?.id);
+
+  const records = state?.records;
+  if (records && typeof records === "object") {
+    for (const key of Object.keys(records)) {
+      const sep = key.indexOf("|");
+      if (sep > 0) checkId(key.slice(sep + 1));
+    }
+  }
+
+  const subs = state?.substitutions;
+  if (subs && typeof subs === "object") {
+    for (const key of Object.keys(subs)) {
+      const sep = key.indexOf("|");
+      if (sep > 0) checkId(key.slice(sep + 1));
+    }
+  }
+
+  return maxNum;
+}
+
+/**
+ * Generates a fresh slot ID ("s<N>") that never collides with existing or past slots.
+ */
+export function getNextSlotId(state, extraSlots = []) {
+  return `s${getMaxSlotNumber(state, extraSlots) + 1}`;
+}
+
+/**
+ * Returns an overlap warning string if candidateSlot overlaps another slot on the same day.
+ */
+export function getSlotOverlapWarning(slots, candidateSlot, ignoreSlotId = null) {
+  if (!candidateSlot || !candidateSlot.day || !candidateSlot.start || !candidateSlot.end) {
+    return "";
+  }
+  for (const other of slots) {
+    if (!other || other.id === ignoreSlotId) continue;
+    if (other.day !== candidateSlot.day) continue;
+    if (candidateSlot.start < other.end && other.start < candidateSlot.end) {
+      const label = other.free ? "Free period" : other.subject;
+      return `Overlaps with ${other.start}–${other.end} (${label}) on ${other.day}.`;
+    }
+  }
+  return "";
+}
+
+/**
+ * Preserves existing slot IDs when re-importing Format X text so edited/kept
+ * slots keep their marks under "Whole semester", while new slots get fresh IDs.
+ */
+export function reconcileImportedSlots(state, existingSlots, importedSlots) {
+  const existing = Array.isArray(existingSlots) ? existingSlots : [];
+  const incoming = Array.isArray(importedSlots) ? importedSlots : [];
+  const usedExisting = new Set();
+  const matchedIds = Array(incoming.length).fill(null);
+
+  const runPass = (predicate) => {
+    for (let i = 0; i < incoming.length; i++) {
+      if (matchedIds[i]) continue;
+      const imp = incoming[i];
+      for (let j = 0; j < existing.length; j++) {
+        if (usedExisting.has(j)) continue;
+        const ex = existing[j];
+        if (predicate(ex, imp)) {
+          matchedIds[i] = ex.id;
+          usedExisting.add(j);
+          break;
+        }
+      }
+    }
+  };
+
+  // Pass 1: exact slot match
+  runPass(
+    (ex, imp) =>
+      ex.day === imp.day &&
+      ex.start === imp.start &&
+      ex.end === imp.end &&
+      ex.subject === imp.subject &&
+      ex.type === imp.type &&
+      Boolean(ex.free) === Boolean(imp.free)
+  );
+
+  // Pass 2: same day, time, and subject (e.g. type or units changed)
+  runPass(
+    (ex, imp) =>
+      ex.day === imp.day &&
+      ex.start === imp.start &&
+      ex.end === imp.end &&
+      ex.subject === imp.subject
+  );
+
+  // Pass 3: same day, subject, type, and free state (e.g. time shifted)
+  runPass(
+    (ex, imp) =>
+      !ex.free &&
+      !imp.free &&
+      ex.day === imp.day &&
+      ex.subject === imp.subject &&
+      ex.type === imp.type
+  );
+
+  // Pass 4: same day and time (e.g. subject renamed or swapped with FREE)
+  runPass(
+    (ex, imp) =>
+      ex.day === imp.day && ex.start === imp.start && ex.end === imp.end
+  );
+
+  let nextNum = getMaxSlotNumber(state, existing) + 1;
+  return incoming.map((imp, idx) => {
+    const id = matchedIds[idx] || `s${nextNum++}`;
+    return {
+      ...imp,
+      id
+    };
+  });
+}
+
+function isMarkedUnitValue(val) {
+  return val === "P" || val === "A" || val === "OD" || val === "C";
+}
+
+function getEffectiveWeekdayForTimetable(state, dateStr) {
+  const dayCode = getDayCode(dateStr);
+  if (!dayCode) return "";
+
+  if (dayCode === "SAT" || dayCode === "SUN") {
+    const wd = getWorkingDayEntry(state, dateStr);
+    if (!wd || Array.isArray(wd.slots)) return "";
+    const follow = String(wd.follow || "").toUpperCase();
+    return VALID_DAYS.has(follow) ? follow : "";
+  }
+
+  return dayCode;
+}
+
+/**
+ * Calculates how many saved marks would be removed if newSlots replaces the
+ * timetable for the whole semester (deleted slots, moved-day slots, slots
+ * converted to FREE, or reduced unit counts).
+ */
+export function analyzeTimetableRewrite(state, newSlots) {
+  const newSlotById = new Map(
+    (Array.isArray(newSlots) ? newSlots : []).map((s) => [s.id, s])
+  );
+
+  let deletedSlotMarks = 0;
+  let reducedUnitMarks = 0;
+  const keysToDelete = [];
+  const keysToTrim = [];
+  const subKeysToDelete = [];
+  const subKeySet = new Set();
+
+  const records = state?.records;
+  const subs = state?.substitutions;
+  const scheduleCache = new Map();
+
+  const getCachedSchedule = (dateStr) => {
+    if (!scheduleCache.has(dateStr)) {
+      scheduleCache.set(dateStr, getScheduleForDate(state, dateStr));
+    }
+    return scheduleCache.get(dateStr);
+  };
+
+  if (records && typeof records === "object") {
+    for (const [key, rec] of Object.entries(records)) {
+      const sep = key.indexOf("|");
+      if (sep <= 0) continue;
+      const dateStr = key.slice(0, sep);
+      const slotId = key.slice(sep + 1);
+      if (!parseDateLocal(dateStr)) continue;
+
+      const wd = getWorkingDayEntry(state, dateStr);
+      if (wd && Array.isArray(wd.slots) && wd.slots.some((s) => s.id === slotId)) {
+        continue;
+      }
+
+      const targetDayCode = getEffectiveWeekdayForTimetable(state, dateStr);
+      const oldSchedule = getCachedSchedule(dateStr);
+      const isActiveClassSlot =
+        oldSchedule.status === "classes" &&
+        !oldSchedule.custom &&
+        oldSchedule.slots.some((s) => s.id === slotId && !s.free);
+
+      const newSlot = newSlotById.get(slotId);
+      const sub = subs && typeof subs === "object" ? subs[key] : null;
+      const hasValidSub = Boolean(sub && String(sub.subject || "").trim());
+      const unitsArr = Array.isArray(rec?.units) ? rec.units : [];
+
+      if (!newSlot || !targetDayCode || newSlot.day !== targetDayCode) {
+        keysToDelete.push(key);
+        if (sub && !subKeySet.has(key)) {
+          subKeySet.add(key);
+          subKeysToDelete.push(key);
+        }
+        if (isActiveClassSlot) {
+          deletedSlotMarks += unitsArr.filter(isMarkedUnitValue).length;
+        }
+        continue;
+      }
+
+      if (newSlot.free && !hasValidSub) {
+        keysToDelete.push(key);
+        if (isActiveClassSlot) {
+          deletedSlotMarks += unitsArr.filter(isMarkedUnitValue).length;
+        }
+        continue;
+      }
+
+      let effUnits = newSlot.units;
+      if (hasValidSub) {
+        const parsedSubUnits = Number(sub.units);
+        effUnits =
+          Number.isInteger(parsedSubUnits) && parsedSubUnits >= 1 && parsedSubUnits <= 6
+            ? parsedSubUnits
+            : newSlot.units > 0
+            ? newSlot.units
+            : 1;
+      }
+
+      if (unitsArr.length > effUnits) {
+        if (isActiveClassSlot) {
+          for (let i = effUnits; i < unitsArr.length; i++) {
+            if (isMarkedUnitValue(unitsArr[i])) {
+              reducedUnitMarks += 1;
+            }
+          }
+        }
+        keysToTrim.push({
+          key,
+          nextUnits: unitsArr.slice(0, effUnits)
+        });
+      }
+    }
+  }
+
+  if (subs && typeof subs === "object") {
+    for (const key of Object.keys(subs)) {
+      if (subKeySet.has(key)) continue;
+      const sep = key.indexOf("|");
+      if (sep <= 0) continue;
+      const dateStr = key.slice(0, sep);
+      const slotId = key.slice(sep + 1);
+      if (!parseDateLocal(dateStr)) continue;
+
+      const wd = getWorkingDayEntry(state, dateStr);
+      if (wd && Array.isArray(wd.slots) && wd.slots.some((s) => s.id === slotId)) {
+        continue;
+      }
+
+      const targetDayCode = getEffectiveWeekdayForTimetable(state, dateStr);
+      const newSlot = newSlotById.get(slotId);
+      if (!newSlot || !targetDayCode || newSlot.day !== targetDayCode) {
+        subKeySet.add(key);
+        subKeysToDelete.push(key);
+      }
+    }
+  }
+
+  return {
+    deletedSlotMarks,
+    reducedUnitMarks,
+    totalRemovedMarks: deletedSlotMarks + reducedUnitMarks,
+    keysToDelete,
+    keysToTrim,
+    subKeysToDelete
+  };
+}
+
+/**
+ * Applies newSlots starting from todayStr onward, keeping past timetable versions intact.
+ */
+export function applyTimetableFromToday(state, newSlots, todayStr = todayDateStr()) {
+  const existing = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions.filter((v) => v && v.effectiveFrom && Array.isArray(v.slots))
+    : [];
+
+  const nextVersions = existing
+    .filter((v) => v.effectiveFrom !== todayStr)
+    .map((v) => ({
+      effectiveFrom: v.effectiveFrom,
+      slots: v.slots.map((s) => ({ ...s }))
+    }));
+
+  nextVersions.push({
+    effectiveFrom: todayStr,
+    slots: sortTimetableSlots(newSlots).map((s) => ({ ...s }))
+  });
+
+  nextVersions.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+
+  return {
+    ...state,
+    timetableVersions: nextVersions
+  };
+}
+
+function getWholeSemesterEffectiveFrom(state, todayStr) {
+  const candidates = [];
+  if (parseDateLocal(todayStr)) candidates.push(todayStr);
+
+  const semStart = state?.settings?.semesterStart || state?.semesterStart || "";
+  if (parseDateLocal(semStart)) candidates.push(semStart);
+
+  const versions = Array.isArray(state?.timetableVersions)
+    ? state.timetableVersions
+    : [];
+  for (const v of versions) {
+    if (v && parseDateLocal(v.effectiveFrom)) {
+      candidates.push(v.effectiveFrom);
+    }
+  }
+
+  const records = state?.records;
+  if (records && typeof records === "object") {
+    for (const key of Object.keys(records)) {
+      const sep = key.indexOf("|");
+      if (sep > 0) {
+        const d = key.slice(0, sep);
+        if (parseDateLocal(d)) candidates.push(d);
+      }
+    }
+  }
+
+  candidates.sort();
+  return candidates[0] || todayStr;
+}
+
+/**
+ * Rewrites the timetable for the whole semester, trimming/removing affected marks
+ * and keeping marks on edited slots.
+ */
+export function applyTimetableWholeSemester(state, newSlots, todayStr = todayDateStr()) {
+  const impact = analyzeTimetableRewrite(state, newSlots);
+  const nextRecords = { ...(state?.records || {}) };
+  const nextSubs = { ...(state?.substitutions || {}) };
+
+  for (const key of impact.keysToDelete) {
+    delete nextRecords[key];
+  }
+
+  for (const { key, nextUnits } of impact.keysToTrim) {
+    const existing = nextRecords[key];
+    if (!existing) continue;
+    const allUnmarked = nextUnits.every((u) => u === null);
+    const cleanNote = existing.note || "";
+    if (allUnmarked && !cleanNote) {
+      delete nextRecords[key];
+    } else {
+      nextRecords[key] = {
+        ...existing,
+        units: nextUnits
+      };
+    }
+  }
+
+  for (const key of impact.subKeysToDelete) {
+    delete nextSubs[key];
+  }
+
+  const effectiveFrom = getWholeSemesterEffectiveFrom(state, todayStr);
+
+  return {
+    ...state,
+    timetableVersions: [
+      {
+        effectiveFrom,
+        slots: sortTimetableSlots(newSlots).map((s) => ({ ...s }))
+      }
+    ],
+    records: nextRecords,
+    substitutions: nextSubs
+  };
 }

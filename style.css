@@ -122,9 +122,20 @@ h3 {
   transform: scale(0.97);
 }
 
+.pill-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .pill-btn--accent {
   border-color: var(--accent);
   background-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.btn-danger-fill {
+  border-color: var(--risk);
+  background-color: var(--risk);
   color: #FFFFFF;
 }
 
@@ -862,6 +873,13 @@ h3 {
   color: var(--risk);
 }
 
+.form-warning {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #B45309;
+}
+
 .item-list {
   margin-top: 16px;
   border-top: 1px solid var(--line);
@@ -934,6 +952,217 @@ h3 {
 
 .custom-slot-row:last-child {
   border-bottom: none;
+}
+
+/* Timetable preview & editor */
+.tt-preview-list {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tt-preview-day-label {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tt-preview-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--stripe-color, var(--accent));
+  background-color: var(--card-tint, var(--paper));
+  font-size: 13px;
+}
+
+.tt-preview-slot--free {
+  border: 1px dotted var(--line);
+  background-color: transparent;
+}
+
+.tt-preview-time {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tt-preview-subj {
+  flex: 1;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.tt-preview-meta {
+  color: var(--muted);
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.editor-toolbar {
+  padding: 12px 16px;
+}
+
+.day-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.day-filter-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.day-filter-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.tt-day-section {
+  margin-bottom: 16px;
+}
+
+.tt-day-heading {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+
+.tt-editor-card {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.tt-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tt-editor-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.tt-slot-subject {
+  font-size: 18px;
+  margin: 4px 0 0;
+}
+
+.editor-form-card {
+  border-color: var(--accent);
+}
+
+.editor-form-card .text-input,
+.editor-form-card .select-input {
+  background-color: var(--paper);
+}
+
+/* Save timetable confirmation dialog */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background-color: rgba(30, 34, 48, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.dialog-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
+  margin-bottom: 0;
+  animation: dialog-in 160ms ease;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dialog-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dialog-choice-btn {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.dialog-choice-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: rgba(75, 63, 216, 0.08);
+}
+
+.dialog-choice-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dialog-choice-desc {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dialog-warning-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: rgba(229, 83, 61, 0.14);
+  color: var(--risk);
+  font-size: 13px;
+}
+
+.dialog-safe-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 @media (max-width: 420px) {
