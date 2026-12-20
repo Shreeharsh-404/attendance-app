@@ -29,16 +29,16 @@ For a free period use: DAY | START-END | FREE
 
 RULES
 1. DAY is one of MON, TUE, WED, THU, FRI, SAT, SUN. Include SAT or SUN
-   only if the timetable has classes on those days.
+only if the timetable has classes on those days.
 2. Times use the 24-hour format HH:MM-HH:MM (example: 14:00-16:00).
 3. SUBJECT is a short name. Spell it exactly the same every time it
-   appears. Do not add "Lab" to the subject name; use TYPE instead.
+appears. Do not add "Lab" to the subject name; use TYPE instead.
 4. TYPE is "class" for theory and "lab" for lab or practical sessions.
 5. UNITS is how many class periods the slot covers. A normal single
-   period is 1. If periods have different lengths, treat the shortest
-   regular period as 1. A back-to-back double period or a 2-hour lab is 2.
+period is 1. If periods have different lengths, treat the shortest
+regular period as 1. A back-to-back double period or a 2-hour lab is 2.
 6. If the same lab or class continues over consecutive periods, merge
-   them into ONE line and set UNITS accordingly.
+them into ONE line and set UNITS accordingly.
 7. Mark empty periods as FREE. Leave out lunch and tea breaks completely.
 8. Sort lines by day (MON first), then by start time.
 
@@ -109,6 +109,13 @@ let snackbarTimer = null;
 let showMarkHolidayForm = false;
 let todayHolidayLabelDraft = "";
 
+// UI-only transient state for Today > Change this class (substitution)
+let editingSubKey = null;
+let subDraftSubject = "";
+let subDraftType = "class";
+let subDraftUnits = "1";
+let subFormError = "";
+
 // UI-only transient state for Settings > Extra holidays
 let holidayFormFrom = "";
 let holidayFormTo = "";
@@ -156,6 +163,25 @@ function ensureWorkingDaysMap() {
     state.workingDays = {};
   }
   return state.workingDays;
+}
+
+function ensureSubstitutionsMap() {
+  if (
+    !state.substitutions ||
+    typeof state.substitutions !== "object" ||
+    Array.isArray(state.substitutions)
+  ) {
+    state.substitutions = {};
+  }
+  return state.substitutions;
+}
+
+function clearSubstitutionDraft() {
+  editingSubKey = null;
+  subDraftSubject = "";
+  subDraftType = "class";
+  subDraftUnits = "1";
+  subFormError = "";
 }
 
 function confirmHolidayOverExistingMarks(from, to) {
@@ -407,11 +433,85 @@ function renderStampButtons(slotId, scope, currentStatus, isAuto, labelPrefix) {
   }).join("");
 }
 
+function renderSubstitutionEditor(slot, subjectChoices) {
+  const cleanDraft = subDraftSubject.trim();
+  const chipsHtml =
+    subjectChoices.length > 0
+      ? `
+        <div class="sub-chip-row" role="group" aria-label="Existing subjects">
+          ${subjectChoices
+            .map((subj) => {
+              const pressed = subj === cleanDraft;
+              return `
+                <button
+                  type="button"
+                  class="sub-chip-btn"
+                  data-subject="${escapeHtml(subj)}"
+                  aria-pressed="${pressed ? "true" : "false"}"
+                >${escapeHtml(subj)}</button>
+              `;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+  return `
+    <div class="sub-editor">
+      <p class="field-label" style="margin-bottom: 6px;">
+        Change ${escapeHtml(slot.start)}–${escapeHtml(slot.end)} for this date only
+      </p>
+      ${chipsHtml}
+      <div class="field-group">
+        <label class="field-label" for="sub-subject-input">Subject</label>
+        <input
+          id="sub-subject-input"
+          type="text"
+          class="text-input"
+          value="${escapeHtml(subDraftSubject)}"
+          placeholder="Pick above or type a subject"
+        >
+      </div>
+      <div class="form-grid-2 field-group">
+        <div>
+          <label class="field-label" for="sub-type-select">Type</label>
+          <select id="sub-type-select" class="select-input">
+            <option value="class" ${subDraftType === "class" ? "selected" : ""}>Class</option>
+            <option value="lab" ${subDraftType === "lab" ? "selected" : ""}>Lab</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="sub-units-input">Units</label>
+          <input
+            id="sub-units-input"
+            type="number"
+            min="1"
+            max="6"
+            class="text-input num"
+            value="${escapeHtml(subDraftUnits)}"
+          >
+        </div>
+      </div>
+      ${subFormError ? `<p class="form-error">${escapeHtml(subFormError)}</p>` : ""}
+      <div class="btn-row">
+        <button
+          id="save-sub-btn"
+          type="button"
+          class="pill-btn pill-btn--accent btn-sm"
+          data-slot-id="${escapeHtml(slot.id)}"
+        >Save change</button>
+        <button id="cancel-sub-btn" type="button" class="pill-btn btn-sm">Cancel</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderTodayTab() {
   const today = todayDateStr();
   const header = formatTodayHeader(selectedDate);
   const schedule = getScheduleForDate(state, selectedDate);
   const colorMap = getSubjectColorMap(state);
+  const subjectChoices = getSubjectGroups(state).map((g) => g.subject);
 
   const workingBadgeHtml = schedule.isWorkingDay
     ? `
@@ -426,12 +526,12 @@ function renderTodayTab() {
   const markHolidayLinkHtml =
     schedule.status !== "holiday" && !showMarkHolidayForm
       ? `
-      <div class="today-actions-row">
-        <button id="open-mark-holiday-btn" type="button" class="text-link-btn">
-          Mark this day as holiday
-        </button>
-      </div>
-    `
+        <div class="today-actions-row">
+          <button id="open-mark-holiday-btn" type="button" class="text-link-btn">
+            Mark this day as holiday
+          </button>
+        </div>
+      `
       : "";
 
   const headerHtml = `
@@ -466,28 +566,28 @@ function renderTodayTab() {
   const inlineHolidayFormHtml =
     schedule.status !== "holiday" && showMarkHolidayForm
       ? `
-      <section class="card">
-        <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
-        <div class="field-group">
-          <label class="field-label" for="today-holiday-label">Label (optional)</label>
-          <input
-            id="today-holiday-label"
-            type="text"
-            class="text-input"
-            value="${escapeHtml(todayHolidayLabelDraft)}"
-            placeholder="e.g. Diwali, Rain holiday"
-          >
-        </div>
-        <div class="btn-row">
-          <button id="confirm-today-holiday-btn" type="button" class="pill-btn pill-btn--accent">
-            Mark holiday
-          </button>
-          <button id="cancel-today-holiday-btn" type="button" class="pill-btn">
-            Cancel
-          </button>
-        </div>
-      </section>
-    `
+        <section class="card">
+          <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
+          <div class="field-group">
+            <label class="field-label" for="today-holiday-label">Label (optional)</label>
+            <input
+              id="today-holiday-label"
+              type="text"
+              class="text-input"
+              value="${escapeHtml(todayHolidayLabelDraft)}"
+              placeholder="e.g. Diwali, Rain holiday"
+            >
+          </div>
+          <div class="btn-row">
+            <button id="confirm-today-holiday-btn" type="button" class="pill-btn pill-btn--accent">
+              Mark holiday
+            </button>
+            <button id="cancel-today-holiday-btn" type="button" class="pill-btn">
+              Cancel
+            </button>
+          </div>
+        </section>
+      `
       : "";
 
   let bodyHtml = "";
@@ -582,17 +682,17 @@ function renderTodayTab() {
           ${
             showWholeDayNote
               ? `
-            <div class="note-row">
-              <input
-                id="whole-day-note-input"
-                type="text"
-                class="note-input"
-                value="${escapeHtml(wholeDayNoteVal)}"
-                placeholder="Note for all classes (optional)"
-                aria-label="Note for all classes"
-              >
-            </div>
-          `
+                <div class="note-row">
+                  <input
+                    id="whole-day-note-input"
+                    type="text"
+                    class="note-input"
+                    value="${escapeHtml(wholeDayNoteVal)}"
+                    placeholder="Note for all classes (optional)"
+                    aria-label="Note for all classes"
+                  >
+                </div>
+              `
               : ""
           }
         </section>
@@ -601,18 +701,29 @@ function renderTodayTab() {
 
     const cardsHtml = schedule.slots
       .map((slot) => {
+        const key = recordKey(selectedDate, slot.id);
+        const isEditingSub = editingSubKey === key;
+
         if (slot.free) {
           return `
             <section class="card class-card--free">
-              <div class="class-meta">
-                <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
-                <span>Free period</span>
+              <div class="free-card-row">
+                <div class="class-meta">
+                  <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
+                  <span>Free period</span>
+                </div>
+                <button
+                  type="button"
+                  class="text-link-btn change-class-btn"
+                  data-sub-key="${escapeHtml(key)}"
+                  data-slot-id="${escapeHtml(slot.id)}"
+                >Change this class</button>
               </div>
+              ${isEditingSub ? renderSubstitutionEditor(slot, subjectChoices) : ""}
             </section>
           `;
         }
 
-        const key = recordKey(selectedDate, slot.id);
         const record = state.records[key];
         const noteText = record?.note || "";
         const unitStatuses = getSlotUnitStatuses(selectedDate, slot);
@@ -634,14 +745,14 @@ function renderTodayTab() {
         const splitToggleHtml =
           slot.units > 1
             ? `
-            <button
-              type="button"
-              class="split-btn"
-              data-split-key="${escapeHtml(key)}"
-              aria-pressed="${isSplit ? "true" : "false"}"
-              ${mixed ? 'disabled title="Units have different statuses"' : ""}
-            >${isSplit ? "Combined" : "Split"}</button>
-          `
+              <button
+                type="button"
+                class="split-btn"
+                data-split-key="${escapeHtml(key)}"
+                aria-pressed="${isSplit ? "true" : "false"}"
+                ${mixed ? 'disabled title="Units have different statuses"' : ""}
+              >${isSplit ? "Combined" : "Split"}</button>
+            `
             : "";
 
         let stampsHtml = "";
@@ -651,19 +762,19 @@ function renderTodayTab() {
               ${unitStatuses
                 .map(
                   (u, idx) => `
-                <div class="split-unit-row">
-                  <span class="split-unit-label num">Hour ${idx + 1}</span>
-                  <div class="stamp-row">
-                    ${renderStampButtons(
-                      slot.id,
-                      idx,
-                      u.status,
-                      u.auto,
-                      `Mark ${slot.subject} Hour ${idx + 1}`
-                    )}
+                  <div class="split-unit-row">
+                    <span class="split-unit-label num">Hour ${idx + 1}</span>
+                    <div class="stamp-row">
+                      ${renderStampButtons(
+                        slot.id,
+                        idx,
+                        u.status,
+                        u.auto,
+                        `Mark ${slot.subject} Hour ${idx + 1}`
+                      )}
+                    </div>
                   </div>
-                </div>
-              `
+                `
                 )
                 .join("")}
             </div>
@@ -682,26 +793,40 @@ function renderTodayTab() {
           `;
         }
 
-        const noteHtml = showNoteField
+        const noteInputHtml = showNoteField
           ? `
-          <div class="note-row">
-            <input
-              type="text"
-              class="note-input class-note-input"
-              data-slot-id="${escapeHtml(slot.id)}"
-              value="${escapeHtml(noteText)}"
-              placeholder="Add note (optional)"
-              aria-label="Note for ${escapeHtml(slot.subject)}"
-            >
-          </div>
-        `
-          : `
-          <button
-            type="button"
-            class="note-toggle-btn"
-            data-open-note-key="${escapeHtml(key)}"
-          >+ Add note</button>
-        `;
+            <div class="note-row">
+              <input
+                type="text"
+                class="note-input class-note-input"
+                data-slot-id="${escapeHtml(slot.id)}"
+                value="${escapeHtml(noteText)}"
+                placeholder="Add note (optional)"
+                aria-label="Note for ${escapeHtml(slot.subject)}"
+              >
+            </div>
+          `
+          : "";
+
+        const addNoteLinkHtml = !showNoteField
+          ? `
+            <button
+              type="button"
+              class="note-toggle-btn"
+              data-open-note-key="${escapeHtml(key)}"
+            >+ Add note</button>
+          `
+          : "";
+
+        const revertBtnHtml = slot.substituted
+          ? `
+            <button
+              type="button"
+              class="pill-btn btn-sm revert-sub-btn"
+              data-sub-key="${escapeHtml(key)}"
+            >Revert</button>
+          `
+          : "";
 
         return `
           <section
@@ -713,12 +838,29 @@ function renderTodayTab() {
                 <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
                 <span class="type-badge">${escapeHtml(slot.type)}</span>
                 <span class="num">${slot.units} unit${slot.units === 1 ? "" : "s"}</span>
+                ${slot.substituted ? `<span class="changed-badge">Changed</span>` : ""}
               </div>
               ${splitToggleHtml}
             </div>
             <h2 class="class-subject">${escapeHtml(slot.subject)}</h2>
+            ${
+              slot.substituted
+                ? `<p class="sub-origin-note">Originally: ${escapeHtml(slot.originalSubject)}</p>`
+                : ""
+            }
             ${stampsHtml}
-            ${noteHtml}
+            ${noteInputHtml}
+            <div class="class-card-footer">
+              ${addNoteLinkHtml}
+              <button
+                type="button"
+                class="text-link-btn change-class-btn"
+                data-sub-key="${escapeHtml(key)}"
+                data-slot-id="${escapeHtml(slot.id)}"
+              >Change this class</button>
+              ${revertBtnHtml}
+            </div>
+            ${isEditingSub ? renderSubstitutionEditor(slot, subjectChoices) : ""}
           </section>
         `;
       })
@@ -733,6 +875,7 @@ function renderTodayTab() {
   // Wire header date controls
   document.getElementById("prev-day-btn").addEventListener("click", () => {
     clearSnackbar();
+    clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
     selectedDate = addDays(selectedDate, -1);
@@ -741,6 +884,7 @@ function renderTodayTab() {
 
   document.getElementById("next-day-btn").addEventListener("click", () => {
     clearSnackbar();
+    clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
     selectedDate = addDays(selectedDate, 1);
@@ -750,6 +894,7 @@ function renderTodayTab() {
   document.getElementById("today-date-picker").addEventListener("change", (e) => {
     if (!e.target.value) return;
     clearSnackbar();
+    clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
     selectedDate = e.target.value;
@@ -760,6 +905,7 @@ function renderTodayTab() {
   if (jumpTodayBtn) {
     jumpTodayBtn.addEventListener("click", () => {
       clearSnackbar();
+      clearSubstitutionDraft();
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
       selectedDate = todayDateStr();
@@ -771,6 +917,7 @@ function renderTodayTab() {
   const openMarkHolidayBtn = document.getElementById("open-mark-holiday-btn");
   if (openMarkHolidayBtn) {
     openMarkHolidayBtn.addEventListener("click", () => {
+      clearSubstitutionDraft();
       showMarkHolidayForm = true;
       todayHolidayLabelDraft = "";
       renderScreen();
@@ -805,6 +952,7 @@ function renderTodayTab() {
       );
       if (!added) return;
       clearSnackbar();
+      clearSubstitutionDraft();
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
       renderScreen();
@@ -931,6 +1079,147 @@ function renderTodayTab() {
         ? existing.units.slice()
         : Array(slot.units).fill(null);
       saveSlotRecord(key, units, e.target.value, Boolean(existing?.auto));
+    });
+  }
+
+  // Wire "Change this class" triggers
+  for (const btn of screenEl.querySelectorAll(".change-class-btn")) {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.subKey;
+      const slot = slotById.get(btn.dataset.slotId);
+      if (!slot) return;
+
+      if (editingSubKey === key) {
+        clearSubstitutionDraft();
+        renderScreen();
+        return;
+      }
+
+      editingSubKey = key;
+      subDraftSubject = slot.free ? "" : slot.subject;
+      subDraftType = slot.type === "lab" ? "lab" : "class";
+      subDraftUnits = String(slot.units > 0 ? slot.units : 1);
+      subFormError = "";
+      renderScreen();
+
+      const input = document.getElementById("sub-subject-input");
+      if (input) input.focus();
+    });
+  }
+
+  // Wire Revert buttons
+  for (const btn of screenEl.querySelectorAll(".revert-sub-btn")) {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.subKey;
+      const subs = ensureSubstitutionsMap();
+      delete subs[key];
+      if (editingSubKey === key) {
+        clearSubstitutionDraft();
+      }
+      save(state);
+      renderScreen();
+    });
+  }
+
+  // Wire active substitution editor controls
+  const subSubjectInput = document.getElementById("sub-subject-input");
+  const subTypeSelect = document.getElementById("sub-type-select");
+  const subUnitsInput = document.getElementById("sub-units-input");
+  const saveSubBtn = document.getElementById("save-sub-btn");
+  const cancelSubBtn = document.getElementById("cancel-sub-btn");
+
+  const syncChipPressedStates = () => {
+    const clean = subDraftSubject.trim();
+    for (const chip of screenEl.querySelectorAll(".sub-chip-btn")) {
+      chip.setAttribute("aria-pressed", chip.dataset.subject === clean ? "true" : "false");
+    }
+  };
+
+  for (const chip of screenEl.querySelectorAll(".sub-chip-btn")) {
+    chip.addEventListener("click", () => {
+      subDraftSubject = chip.dataset.subject || "";
+      subFormError = "";
+      if (subSubjectInput) {
+        subSubjectInput.value = subDraftSubject;
+      }
+      syncChipPressedStates();
+    });
+  }
+
+  if (subSubjectInput) {
+    subSubjectInput.addEventListener("input", (e) => {
+      subDraftSubject = e.target.value;
+      subFormError = "";
+      syncChipPressedStates();
+    });
+  }
+
+  if (subTypeSelect) {
+    subTypeSelect.addEventListener("change", (e) => {
+      subDraftType = e.target.value === "lab" ? "lab" : "class";
+    });
+  }
+
+  if (subUnitsInput) {
+    subUnitsInput.addEventListener("input", (e) => {
+      subDraftUnits = e.target.value;
+      subFormError = "";
+    });
+  }
+
+  if (cancelSubBtn) {
+    cancelSubBtn.addEventListener("click", () => {
+      clearSubstitutionDraft();
+      renderScreen();
+    });
+  }
+
+  if (saveSubBtn) {
+    saveSubBtn.addEventListener("click", () => {
+      const slot = slotById.get(saveSubBtn.dataset.slotId);
+      if (!slot) return;
+
+      const cleanSubject = subDraftSubject.trim();
+      if (!cleanSubject) {
+        subFormError = "Please pick or type a subject name.";
+        renderScreen();
+        return;
+      }
+
+      const unitsNum = Number(subDraftUnits);
+      if (!Number.isInteger(unitsNum) || unitsNum < 1 || unitsNum > 6) {
+        subFormError = "Units must be a whole number from 1 to 6.";
+        renderScreen();
+        return;
+      }
+
+      const cleanType = subDraftType === "lab" ? "lab" : "class";
+      const key = recordKey(selectedDate, slot.id);
+      const subs = ensureSubstitutionsMap();
+
+      const origWasFree = slot.substituted ? slot.originalFree : Boolean(slot.free);
+      const origSubject = slot.substituted ? slot.originalSubject : slot.subject;
+      const origType = slot.substituted ? slot.originalType : slot.type;
+      const origUnits = slot.substituted ? slot.originalUnits : slot.units;
+
+      if (
+        !origWasFree &&
+        cleanSubject === origSubject &&
+        cleanType === origType &&
+        unitsNum === origUnits
+      ) {
+        delete subs[key];
+      } else {
+        subs[key] = {
+          subject: cleanSubject,
+          type: cleanType,
+          units: unitsNum
+        };
+      }
+
+      save(state);
+      clearSubstitutionDraft();
+      renderScreen();
     });
   }
 }
@@ -1320,151 +1609,151 @@ function renderTimetableTab() {
   const modeSectionHtml =
     wdDraftMode === "follow"
       ? `
-      <div class="field-group">
-        <label class="field-label" for="wd-follow-select">Follow which weekday's timetable?</label>
-        <select id="wd-follow-select" class="select-input">
-          ${WEEKDAY_OPTIONS.map(
-            (w) => `
-            <option value="${w.code}" ${wdDraftFollow === w.code ? "selected" : ""}>
-              ${w.name}
-            </option>
-          `
-          ).join("")}
-        </select>
-      </div>
-    `
-      : `
-      <div class="custom-editor-box">
-        <p class="field-label" style="margin-bottom: 8px;">Custom slots for this date</p>
-        ${
-          wdDraftSlots.length > 0
-            ? `
-          <div class="custom-slot-list">
-            ${wdDraftSlots
-              .map(
-                (slot, idx) => `
-              <div class="custom-slot-row">
-                <div>
-                  <strong class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</strong>
-                  ${
-                    slot.free
-                      ? `<span class="muted"> · Free period</span>`
-                      : ` · ${escapeHtml(slot.subject)} (${escapeHtml(slot.type)}, ${
-                          slot.units
-                        }u)`
-                  }
-                </div>
-                <button
-                  type="button"
-                  class="pill-btn btn-sm btn-danger-outline wd-remove-slot-btn"
-                  data-slot-index="${idx}"
-                >Remove</button>
-              </div>
+        <div class="field-group">
+          <label class="field-label" for="wd-follow-select">Follow which weekday's timetable?</label>
+          <select id="wd-follow-select" class="select-input">
+            ${WEEKDAY_OPTIONS.map(
+              (w) => `
+              <option value="${w.code}" ${wdDraftFollow === w.code ? "selected" : ""}>
+                ${w.name}
+              </option>
             `
-              )
-              .join("")}
-          </div>
-        `
-            : `<p class="muted" style="font-size: 13px; margin-bottom: 10px;">No custom slots added yet.</p>`
-        }
-        <div class="form-grid-2 field-group">
-          <div>
-            <label class="field-label" for="wd-slot-start">Start</label>
-            <input id="wd-slot-start" type="time" class="text-input num" value="${escapeHtml(
-              wdSlotStart
-            )}">
-          </div>
-          <div>
-            <label class="field-label" for="wd-slot-end">End</label>
-            <input id="wd-slot-end" type="time" class="text-input num" value="${escapeHtml(
-              wdSlotEnd
-            )}">
-          </div>
+            ).join("")}
+          </select>
         </div>
-        <div class="form-grid-2 field-group">
-          <div>
-            <label class="field-label" for="wd-slot-type">Type</label>
-            <select id="wd-slot-type" class="select-input">
-              <option value="class" ${wdSlotType === "class" ? "selected" : ""}>Class</option>
-              <option value="lab" ${wdSlotType === "lab" ? "selected" : ""}>Lab</option>
-              <option value="free" ${wdSlotType === "free" ? "selected" : ""}>Free period</option>
-            </select>
+      `
+      : `
+        <div class="custom-editor-box">
+          <p class="field-label" style="margin-bottom: 8px;">Custom slots for this date</p>
+          ${
+            wdDraftSlots.length > 0
+              ? `
+                <div class="custom-slot-list">
+                  ${wdDraftSlots
+                    .map(
+                      (slot, idx) => `
+                      <div class="custom-slot-row">
+                        <div>
+                          <strong class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</strong>
+                          ${
+                            slot.free
+                              ? `<span class="muted"> · Free period</span>`
+                              : ` · ${escapeHtml(slot.subject)} (${escapeHtml(slot.type)}, ${
+                                  slot.units
+                                }u)`
+                          }
+                        </div>
+                        <button
+                          type="button"
+                          class="pill-btn btn-sm btn-danger-outline wd-remove-slot-btn"
+                          data-slot-index="${idx}"
+                        >Remove</button>
+                      </div>
+                    `
+                    )
+                    .join("")}
+                </div>
+              `
+              : `<p class="muted" style="font-size: 13px; margin-bottom: 10px;">No custom slots added yet.</p>`
+          }
+          <div class="form-grid-2 field-group">
+            <div>
+              <label class="field-label" for="wd-slot-start">Start</label>
+              <input id="wd-slot-start" type="time" class="text-input num" value="${escapeHtml(
+                wdSlotStart
+              )}">
+            </div>
+            <div>
+              <label class="field-label" for="wd-slot-end">End</label>
+              <input id="wd-slot-end" type="time" class="text-input num" value="${escapeHtml(
+                wdSlotEnd
+              )}">
+            </div>
           </div>
-          <div>
-            <label class="field-label" for="wd-slot-units">Units</label>
-            <input
-              id="wd-slot-units"
-              type="number"
-              min="1"
-              max="6"
-              class="text-input num"
-              value="${escapeHtml(wdSlotUnits)}"
-              ${wdSlotType === "free" ? "disabled" : ""}
-            >
+          <div class="form-grid-2 field-group">
+            <div>
+              <label class="field-label" for="wd-slot-type">Type</label>
+              <select id="wd-slot-type" class="select-input">
+                <option value="class" ${wdSlotType === "class" ? "selected" : ""}>Class</option>
+                <option value="lab" ${wdSlotType === "lab" ? "selected" : ""}>Lab</option>
+                <option value="free" ${wdSlotType === "free" ? "selected" : ""}>Free period</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="wd-slot-units">Units</label>
+              <input
+                id="wd-slot-units"
+                type="number"
+                min="1"
+                max="6"
+                class="text-input num"
+                value="${escapeHtml(wdSlotUnits)}"
+                ${wdSlotType === "free" ? "disabled" : ""}
+              >
+            </div>
           </div>
+          ${
+            wdSlotType !== "free"
+              ? `
+                <div class="field-group">
+                  <label class="field-label" for="wd-slot-subject">Subject</label>
+                  <input
+                    id="wd-slot-subject"
+                    type="text"
+                    class="text-input"
+                    placeholder="e.g. DSA"
+                    value="${escapeHtml(wdSlotSubject)}"
+                  >
+                </div>
+              `
+              : ""
+          }
+          <button id="wd-add-slot-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
         </div>
-        ${
-          wdSlotType !== "free"
-            ? `
-          <div class="field-group">
-            <label class="field-label" for="wd-slot-subject">Subject</label>
-            <input
-              id="wd-slot-subject"
-              type="text"
-              class="text-input"
-              placeholder="e.g. DSA"
-              value="${escapeHtml(wdSlotSubject)}"
-            >
-          </div>
-        `
-            : ""
-        }
-        <button id="wd-add-slot-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
-      </div>
-    `;
+      `;
 
   const savedWorkingHtml =
     workingEntries.length === 0
       ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No working Saturdays or Sundays added yet.</p>`
       : `
-      <div class="item-list">
-        ${workingEntries
-          .map(({ dateStr, entry }) => {
-            const header = formatTodayHeader(dateStr);
-            const desc = Array.isArray(entry.slots)
-              ? `Custom (${entry.slots.length} slot${entry.slots.length === 1 ? "" : "s"})`
-              : `Follows ${WEEKDAY_MAP[entry.follow] || entry.follow}'s timetable`;
-            const sched = getScheduleForDate(state, dateStr);
-            const holidayOverrideNote =
-              sched.status === "holiday" && sched.holidayReason === "extra"
-                ? ` · Overridden by holiday (${sched.label})`
-                : "";
-            return `
-            <div class="item-row">
-              <div class="item-info">
-                <p class="item-title num">${escapeHtml(header.weekday)}, ${escapeHtml(
-              header.dateLabel
-            )}</p>
-                <p class="item-sub">${escapeHtml(desc + holidayOverrideNote)}</p>
-              </div>
-              <div class="item-actions">
-                <button
-                  type="button"
-                  class="pill-btn btn-sm wd-edit-btn"
-                  data-date="${escapeHtml(dateStr)}"
-                >Edit</button>
-                <button
-                  type="button"
-                  class="pill-btn btn-sm btn-danger-outline wd-delete-btn"
-                  data-date="${escapeHtml(dateStr)}"
-                >Remove</button>
-              </div>
-            </div>
-          `;
-          })
-          .join("")}
-      </div>
-    `;
+        <div class="item-list">
+          ${workingEntries
+            .map(({ dateStr, entry }) => {
+              const header = formatTodayHeader(dateStr);
+              const desc = Array.isArray(entry.slots)
+                ? `Custom (${entry.slots.length} slot${entry.slots.length === 1 ? "" : "s"})`
+                : `Follows ${WEEKDAY_MAP[entry.follow] || entry.follow}'s timetable`;
+              const sched = getScheduleForDate(state, dateStr);
+              const holidayOverrideNote =
+                sched.status === "holiday" && sched.holidayReason === "extra"
+                  ? ` · Overridden by holiday (${sched.label})`
+                  : "";
+              return `
+                <div class="item-row">
+                  <div class="item-info">
+                    <p class="item-title num">${escapeHtml(header.weekday)}, ${escapeHtml(
+                      header.dateLabel
+                    )}</p>
+                    <p class="item-sub">${escapeHtml(desc + holidayOverrideNote)}</p>
+                  </div>
+                  <div class="item-actions">
+                    <button
+                      type="button"
+                      class="pill-btn btn-sm wd-edit-btn"
+                      data-date="${escapeHtml(dateStr)}"
+                    >Edit</button>
+                    <button
+                      type="button"
+                      class="pill-btn btn-sm btn-danger-outline wd-delete-btn"
+                      data-date="${escapeHtml(dateStr)}"
+                    >Remove</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
 
   screenEl.innerHTML = `
     <header class="screen-header">
@@ -1727,28 +2016,28 @@ function renderSettingsTab() {
     sortedHolidays.length === 0
       ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra holidays added.</p>`
       : `
-      <div class="item-list">
-        ${sortedHolidays
-          .map(
-            ({ holiday, index }) => `
-          <div class="item-row">
-            <div class="item-info">
-              <p class="item-title">${escapeHtml(holiday.label || "Holiday")}</p>
-              <p class="item-sub num">${escapeHtml(formatHolidayRangeText(holiday))}</p>
-            </div>
-            <div class="item-actions">
-              <button
-                type="button"
-                class="pill-btn btn-sm btn-danger-outline delete-holiday-btn"
-                data-holiday-index="${index}"
-              >Delete</button>
-            </div>
-          </div>
-        `
-          )
-          .join("")}
-      </div>
-    `;
+        <div class="item-list">
+          ${sortedHolidays
+            .map(
+              ({ holiday, index }) => `
+              <div class="item-row">
+                <div class="item-info">
+                  <p class="item-title">${escapeHtml(holiday.label || "Holiday")}</p>
+                  <p class="item-sub num">${escapeHtml(formatHolidayRangeText(holiday))}</p>
+                </div>
+                <div class="item-actions">
+                  <button
+                    type="button"
+                    class="pill-btn btn-sm btn-danger-outline delete-holiday-btn"
+                    data-holiday-index="${index}"
+                  >Delete</button>
+                </div>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      `;
 
   screenEl.innerHTML = `
     <header class="screen-header">
@@ -1904,6 +2193,7 @@ for (const btn of tabButtons) {
     const nextTab = btn.dataset.tab;
     if (!nextTab || !TABS[nextTab]) return;
     clearSnackbar();
+    clearSubstitutionDraft();
     activeTab = nextTab;
     showImport = false;
     showMarkHolidayForm = false;

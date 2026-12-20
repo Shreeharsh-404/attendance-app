@@ -115,10 +115,46 @@ function getWorkingDayEntry(state, dateStr) {
   return wd[dateStr] || null;
 }
 
+function applySubstitutions(state, dateStr, slots) {
+  const subs = state?.substitutions;
+  if (!subs || typeof subs !== "object" || Array.isArray(subs)) {
+    return slots;
+  }
+
+  return slots.map((slot) => {
+    const sub = subs[recordKey(dateStr, slot.id)];
+    if (!sub || !sub.subject) return slot;
+
+    const cleanSubject = String(sub.subject).trim();
+    if (!cleanSubject) return slot;
+
+    const nextType = sub.type === "lab" ? "lab" : "class";
+    const parsedUnits = Number(sub.units);
+    const fallbackUnits = slot.units > 0 ? slot.units : 1;
+    const nextUnits =
+      Number.isInteger(parsedUnits) && parsedUnits >= 1 && parsedUnits <= 6
+        ? parsedUnits
+        : fallbackUnits;
+
+    return {
+      ...slot,
+      subject: cleanSubject,
+      type: nextType,
+      units: nextUnits,
+      free: false,
+      substituted: true,
+      originalSubject: slot.free ? "Free period" : slot.subject,
+      originalFree: Boolean(slot.free),
+      originalType: slot.type,
+      originalUnits: slot.units
+    };
+  });
+}
+
 /**
  * Single source of truth for what classes appear on dateStr.
- * Handles extra holidays (single date or range) and working Saturdays/Sundays
- * (following a weekday or custom slots) before timetable version lookup.
+ * Handles extra holidays (single date or range), working Saturdays/Sundays
+ * (following a weekday or custom slots), and per-date class substitutions.
  */
 export function getScheduleForDate(state, dateStr) {
   const dayCode = getDayCode(dateStr);
@@ -162,7 +198,7 @@ export function getScheduleForDate(state, dateStr) {
 
     isWorkingDay = true;
     if (Array.isArray(wd.slots)) {
-      const slots = wd.slots
+      const sortedCustom = wd.slots
         .slice()
         .sort((a, b) => a.start.localeCompare(b.start));
       return {
@@ -171,7 +207,7 @@ export function getScheduleForDate(state, dateStr) {
         isWorkingDay: true,
         custom: true,
         dayCode,
-        slots
+        slots: applySubstitutions(state, dateStr, sortedCustom)
       };
     }
 
@@ -235,7 +271,7 @@ export function getScheduleForDate(state, dateStr) {
     label: workingLabel,
     isWorkingDay,
     dayCode,
-    slots
+    slots: applySubstitutions(state, dateStr, slots)
   };
 }
 
@@ -415,12 +451,34 @@ function collectAllSlots(state) {
     }
   }
 
+  const substitutions = state?.substitutions;
+  if (substitutions && typeof substitutions === "object" && !Array.isArray(substitutions)) {
+    const subDates = new Set();
+    for (const key of Object.keys(substitutions)) {
+      const sep = key.indexOf("|");
+      if (sep <= 0) continue;
+      const dateStr = key.slice(0, sep);
+      if (parseDateLocal(dateStr)) {
+        subDates.add(dateStr);
+      }
+    }
+    for (const dateStr of Array.from(subDates).sort()) {
+      const schedule = getScheduleForDate(state, dateStr);
+      if (schedule.status !== "classes") continue;
+      for (const slot of schedule.slots) {
+        if (slot.substituted) {
+          all.push(slot);
+        }
+      }
+    }
+  }
+
   return all;
 }
 
 /**
- * Returns unique subject groups in order of appearance across timetable versions
- * and custom working days, noting whether each has theory classes and/or lab sessions.
+ * Returns unique subject groups in order of appearance across timetable versions,
+ * custom working days, and active substitutions.
  */
 export function getSubjectGroups(state) {
   const map = new Map();

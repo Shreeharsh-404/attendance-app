@@ -281,6 +281,14 @@ h3 {
   padding: 12px 16px;
 }
 
+.free-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .class-top {
   display: flex;
   align-items: flex-start;
@@ -309,9 +317,25 @@ h3 {
   text-transform: capitalize;
 }
 
+.changed-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(75, 63, 216, 0.12);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .class-subject {
   font-size: 20px;
   margin: 0 0 12px;
+}
+
+.sub-origin-note {
+  margin: -8px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .split-btn {
@@ -464,7 +488,7 @@ h3 {
   }
 }
 
-/* Note area */
+/* Note area and card actions */
 .note-row {
   margin-top: 12px;
 }
@@ -482,7 +506,6 @@ h3 {
 }
 
 .note-toggle-btn {
-  margin-top: 8px;
   min-height: 44px;
   padding: 0 8px;
   border: none;
@@ -492,6 +515,60 @@ h3 {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.class-card-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.class-card-footer .text-link-btn {
+  font-size: 13px;
+  padding: 0 6px;
+}
+
+/* Substitution inline editor */
+.sub-editor {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink);
+}
+
+.sub-editor .text-input,
+.sub-editor .select-input {
+  background-color: var(--card);
+}
+
+.sub-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sub-chip-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background-color: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sub-chip-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: rgba(75, 63, 216, 0.10);
+  color: var(--accent);
 }
 
 /* Stats screen */
