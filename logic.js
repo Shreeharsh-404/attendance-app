@@ -90,6 +90,35 @@ export function getDayCode(dateStr) {
   return WEEKDAY_CODES[date.getDay()];
 }
 
+export function getMondayOfWeek(dateStr) {
+  const date = parseDateLocal(dateStr);
+  if (!date) return todayDateStr();
+  const day = date.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return addDays(dateStr, diff);
+}
+
+export function formatWeekRangeLabel(startDateStr, endDateStr) {
+  const start = parseDateLocal(startDateStr);
+  const end = parseDateLocal(endDateStr);
+  if (!start || !end) return `${startDateStr} – ${endDateStr}`;
+
+  const sDay = start.getDate();
+  const eDay = end.getDate();
+  const sMonth = MONTH_SHORT_NAMES[start.getMonth()];
+  const eMonth = MONTH_SHORT_NAMES[end.getMonth()];
+  const sYear = start.getFullYear();
+  const eYear = end.getFullYear();
+
+  if (sYear === eYear && sMonth === eMonth) {
+    return `${sDay} – ${eDay} ${eMonth} ${eYear}`;
+  }
+  if (sYear === eYear) {
+    return `${sDay} ${sMonth} – ${eDay} ${eMonth} ${eYear}`;
+  }
+  return `${sDay} ${sMonth} ${sYear} – ${eDay} ${eMonth} ${eYear}`;
+}
+
 export function formatTodayHeader(dateStr) {
   const date = parseDateLocal(dateStr);
   if (!date) {
@@ -351,6 +380,193 @@ export function getEffectiveUnitStatus(state, dateStr, slot, unitIndex) {
   }
 
   return { status: null, auto: false };
+}
+
+function minutesFromHHMM(hhmm) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(hhmm || ""));
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  return h * 60 + m;
+}
+
+function minutesToHHMM(totalMin) {
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function summarizeSlotAttendance(state, dateStr, slot) {
+  if (slot.free) {
+    return { kind: "free", status: null, auto: false, units: [] };
+  }
+
+  const unitCount = Math.max(1, Number(slot.units) || 1);
+  const units = [];
+  for (let i = 0; i < unitCount; i++) {
+    units.push(getEffectiveUnitStatus(state, dateStr, slot, i));
+  }
+
+  const firstStatus = units[0].status;
+  const allSame = units.every((u) => u.status === firstStatus);
+
+  if (allSame && firstStatus) {
+    return {
+      kind: "uniform",
+      status: firstStatus,
+      auto: units.every((u) => u.auto),
+      units
+    };
+  }
+
+  if (allSame && !firstStatus) {
+    return { kind: "unmarked", status: null, auto: false, units };
+  }
+
+  return { kind: "mixed", status: null, auto: false, units };
+}
+
+/**
+ * Builds the weekly visual timetable grid model for the week starting on weekStartStr.
+ * Uses getScheduleForDate and getEffectiveUnitStatus as the single sources of truth.
+ */
+export function getWeekGridModel(state, weekStartStr) {
+  const monday = getMondayOfWeek(weekStartStr);
+  const columns = [];
+
+  for (let offset = 0; offset < 7; offset++) {
+    const dateStr = addDays(monday, offset);
+    const dayCode = getDayCode(dateStr);
+    const dateObj = parseDateLocal(dateStr);
+    const dayNumber = dateObj ? dateObj.getDate() : "";
+    const schedule = getScheduleForDate(state, dateStr);
+
+    const isWeekend = dayCode === "SAT" || dayCode === "SUN";
+    const includeDay =
+      !isWeekend ||
+      schedule.isWorkingDay ||
+      schedule.status === "classes" ||
+      Boolean(state?.workingDays?.[dateStr]);
+
+    if (!includeDay) continue;
+
+    columns.push({
+      dateStr,
+      dayCode,
+      dayNumber,
+      isWorkingWeekend: isWeekend,
+      schedule,
+      cells: []
+    });
+  }
+
+  const boundarySet = new Set();
+  let minSlotDuration = Infinity;
+
+  for (const col of columns) {
+    if (col.schedule.status !== "classes") continue;
+    for (const slot of col.schedule.slots) {
+      const startMin = minutesFromHHMM(slot.start);
+      const endMin = minutesFromHHMM(slot.end);
+      if (startMin === null || endMin === null || endMin <= startMin) continue;
+      boundarySet.add(startMin);
+      boundarySet.add(endMin);
+      minSlotDuration = Math.min(minSlotDuration, endMin - startMin);
+    }
+  }
+
+  const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+  const lastDate =
+    columns.length > 0 ? columns[columns.length - 1].dateStr : addDays(monday, 4);
+
+  if (boundaries.length < 2) {
+    return {
+      monday,
+      lastDate,
+      columns,
+      rows: [],
+      hasAnySlots: false
+    };
+  }
+
+  const baseDuration =
+    Number.isFinite(minSlotDuration) && minSlotDuration >= 15 ? minSlotDuration : 60;
+
+  const boundaryIndex = new Map();
+  boundaries.forEach((b, idx) => boundaryIndex.set(b, idx));
+
+  const rows = [];
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const startMin = boundaries[i];
+    const endMin = boundaries[i + 1];
+    let hasContent = false;
+
+    for (const col of columns) {
+      if (col.schedule.status !== "classes") continue;
+      for (const slot of col.schedule.slots) {
+        const sMin = minutesFromHHMM(slot.start);
+        const eMin = minutesFromHHMM(slot.end);
+        if (sMin !== null && eMin !== null && sMin < endMin && eMin > startMin) {
+          hasContent = true;
+          break;
+        }
+      }
+      if (hasContent) break;
+    }
+
+    const duration = endMin - startMin;
+    const heightPx = hasContent
+      ? Math.max(56, Math.round((duration / baseDuration) * 60))
+      : 14;
+
+    rows.push({
+      startMin,
+      endMin,
+      start: minutesToHHMM(startMin),
+      end: minutesToHHMM(endMin),
+      hasContent,
+      heightPx
+    });
+  }
+
+  for (const col of columns) {
+    if (col.schedule.status !== "classes") continue;
+
+    const placedIntervals = [];
+    for (const slot of col.schedule.slots) {
+      const startMin = minutesFromHHMM(slot.start);
+      const endMin = minutesFromHHMM(slot.end);
+      if (startMin === null || endMin === null || endMin <= startMin) continue;
+
+      const startIdx = boundaryIndex.get(startMin);
+      const endIdx = boundaryIndex.get(endMin);
+      if (startIdx === undefined || endIdx === undefined || endIdx <= startIdx) {
+        continue;
+      }
+
+      const overlapsPrev = placedIntervals.some(
+        (prev) => startMin < prev.endMin && prev.startMin < endMin
+      );
+      placedIntervals.push({ startMin, endMin });
+
+      col.cells.push({
+        slot,
+        startRow: startIdx + 2,
+        endRow: endIdx + 2,
+        overlapsPrev,
+        attendance: summarizeSlotAttendance(state, col.dateStr, slot)
+      });
+    }
+  }
+
+  return {
+    monday,
+    lastDate,
+    columns,
+    rows,
+    hasAnySlots: true
+  };
 }
 
 /**

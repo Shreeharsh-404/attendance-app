@@ -4,6 +4,9 @@ import {
   addDays,
   formatTodayHeader,
   getDayCode,
+  getMondayOfWeek,
+  formatWeekRangeLabel,
+  getWeekGridModel,
   parseDateLocal,
   recordKey,
   getScheduleForDate,
@@ -110,6 +113,7 @@ const TABS = {
 let state = load();
 let activeTab = "today";
 let selectedDate = todayDateStr();
+let timetableWeekStart = getMondayOfWeek(todayDateStr());
 let showImport = false;
 let importDraftText = "";
 
@@ -2306,71 +2310,207 @@ function getNextCustomSlotId(slots) {
   return `c${maxNum + 1}`;
 }
 
+function renderWeekAttendanceBadge(attendance) {
+  if (!attendance || attendance.kind === "free") return "";
+
+  if (attendance.kind === "uniform") {
+    const code = attendance.status;
+    const autoClass = attendance.auto && code === "P" ? "is-auto" : "";
+    return `
+      <span class="week-status-badge is-${code.toLowerCase()} ${autoClass}">
+        <span class="week-status-dot" aria-hidden="true"></span>
+        <span>${code}</span>
+      </span>
+    `;
+  }
+
+  if (attendance.kind === "mixed") {
+    return `
+      <span class="week-status-badge is-mixed">
+        <span class="week-status-dot" aria-hidden="true"></span>
+        <span>Mix</span>
+      </span>
+    `;
+  }
+
+  return `
+    <span class="week-status-badge is-unmarked">
+      <span class="week-status-dot" aria-hidden="true"></span>
+      <span>—</span>
+    </span>
+  `;
+}
+
+function describeWeekAttendanceLabel(attendance) {
+  if (!attendance || attendance.kind === "free") return "Free period";
+  if (attendance.kind === "uniform") {
+    const name = STATUS_NAMES[attendance.status] || attendance.status;
+    return attendance.auto && attendance.status === "P" ? `${name} (auto)` : name;
+  }
+  if (attendance.kind === "mixed") return "Mixed units";
+  return "Unmarked";
+}
+
+function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
+  if (!grid.hasAnySlots) {
+    const emptyMsg = hasAnyTimetable
+      ? "No classes scheduled this week."
+      : "No timetable yet — create or import one below to see your weekly grid.";
+    return `<p class="muted" style="font-size: 14px;">${emptyMsg}</p>`;
+  }
+
+  const colCount = grid.columns.length;
+  const gridTemplateColumns = `38px repeat(${colCount}, minmax(46px, 1fr))`;
+  const gridTemplateRows = `auto ${grid.rows.map((r) => `${r.heightPx}px`).join(" ")}`;
+
+  const headersHtml = `
+    <div class="week-corner" style="grid-column: 1; grid-row: 1;"></div>
+    ${grid.columns
+      .map((col, colIdx) => {
+        const isToday = col.dateStr === today;
+        const isHoliday = col.schedule.status === "holiday";
+        return `
+          <div
+            class="week-col-head ${isToday ? "week-col-head--today" : ""} ${
+              isHoliday ? "week-col-head--holiday" : ""
+            }"
+            style="grid-column: ${colIdx + 2}; grid-row: 1;"
+          >
+            <span class="week-col-day">${escapeHtml(col.dayCode)}</span>
+            <span class="week-col-num num">${escapeHtml(String(col.dayNumber))}</span>
+          </div>
+        `;
+      })
+      .join("")}
+  `;
+
+  const rowMarkersHtml = grid.rows
+    .map((row, rowIdx) => {
+      const gridRow = rowIdx + 2;
+      const labelHtml = row.hasContent
+        ? `<div class="week-time-label num" style="grid-column: 1; grid-row: ${gridRow};">${escapeHtml(
+            row.start
+          )}</div>`
+        : "";
+      const bandHtml = `<div class="week-grid-band" style="grid-column: 2 / ${
+        colCount + 2
+      }; grid-row: ${gridRow};"></div>`;
+      return labelHtml + bandHtml;
+    })
+    .join("");
+
+  const totalEndRow = grid.rows.length + 2;
+
+  const columnsHtml = grid.columns
+    .map((col, colIdx) => {
+      const gridCol = colIdx + 2;
+
+      if (col.schedule.status === "holiday") {
+        return `
+          <div
+            class="week-holiday-col"
+            style="grid-column: ${gridCol}; grid-row: 2 / ${totalEndRow};"
+          >
+            ${escapeHtml(col.schedule.label || "Holiday")}
+          </div>
+        `;
+      }
+
+      return col.cells
+        .map((cell) => {
+          const slot = cell.slot;
+          const overlapClass = cell.overlapsPrev ? "week-cell--overlap" : "";
+
+          if (slot.free) {
+            return `
+              <button
+                type="button"
+                class="week-cell week-cell--free ${overlapClass}"
+                data-date="${escapeHtml(col.dateStr)}"
+                style="grid-column: ${gridCol}; grid-row: ${cell.startRow} / ${cell.endRow};"
+                aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} to ${escapeHtml(
+                  slot.end
+                )} Free period, open in Today"
+              >
+                <span class="week-cell-subj">Free</span>
+              </button>
+            `;
+          }
+
+          const colors = colorMap.get(slot.subject) || {
+            stripe: "#4B3FD8",
+            tint: "#FFFFFF"
+          };
+          const statusLabel = describeWeekAttendanceLabel(cell.attendance);
+          const changedLabel = slot.substituted ? ", changed" : "";
+
+          return `
+            <button
+              type="button"
+              class="week-cell ${overlapClass}"
+              data-date="${escapeHtml(col.dateStr)}"
+              style="grid-column: ${gridCol}; grid-row: ${cell.startRow} / ${
+                cell.endRow
+              }; --stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+              aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} ${escapeHtml(
+                slot.subject
+              )} ${escapeHtml(slot.type)}${changedLabel}, ${escapeHtml(statusLabel)}, open in Today"
+            >
+              <div class="week-cell-top">
+                <span class="week-cell-subj">${escapeHtml(slot.subject)}</span>
+                ${
+                  slot.type === "lab"
+                    ? `<span class="week-cell-submeta">Lab</span>`
+                    : ""
+                }
+                ${
+                  slot.substituted
+                    ? `<span class="week-cell-changed">Changed</span>`
+                    : ""
+                }
+              </div>
+              ${renderWeekAttendanceBadge(cell.attendance)}
+            </button>
+          `;
+        })
+        .join("");
+    })
+    .join("");
+
+  return `
+    <div class="week-grid-scroll">
+      <div
+        class="week-grid"
+        style="grid-template-columns: ${gridTemplateColumns}; grid-template-rows: ${gridTemplateRows};"
+      >
+        ${headersHtml}
+        ${rowMarkersHtml}
+        ${columnsHtml}
+      </div>
+    </div>
+    <p class="week-grid-hint">Tap any class to open that day in Today.</p>
+  `;
+}
+
 function renderTimetableTab() {
+  const today = todayDateStr();
+  const currentMonday = getMondayOfWeek(today);
+  const grid = getWeekGridModel(state, timetableWeekStart);
+  const weekRangeLabel = formatWeekRangeLabel(grid.monday, grid.lastDate);
   const versions = Array.isArray(state.timetableVersions) ? state.timetableVersions : [];
   const latest = getLatestTimetableVersion(state);
   const slotCount = latest && Array.isArray(latest.slots) ? latest.slots.length : 0;
   const colorMap = getSubjectColorMap(state);
 
   const summaryHtml = latest
-    ? `<p class="muted" style="margin: 0 0 12px;">
+    ? `<p class="muted" style="margin: 0 0 12px; font-size: 14px;">
          Saved timetable has <strong style="color: var(--ink);">${slotCount}</strong> slot${
            slotCount === 1 ? "" : "s"
          } (effective from <span class="num">${escapeHtml(latest.effectiveFrom)}</span>${
            versions.length > 1 ? ` · ${versions.length} versions` : ""
          }).
        </p>`
-    : `<p class="muted" style="margin: 0 0 12px;">No timetable imported yet.</p>`;
-
-  let weeklyPreviewHtml = "";
-  if (latest && latest.slots.length > 0) {
-    const sorted = sortTimetableSlots(latest.slots);
-    const byDay = new Map();
-    for (const s of sorted) {
-      if (!byDay.has(s.day)) byDay.set(s.day, []);
-      byDay.get(s.day).push(s);
-    }
-
-    weeklyPreviewHtml = `
-      <div class="tt-preview-list">
-        ${Array.from(byDay.entries())
-          .map(
-            ([dayCode, daySlots]) => `
-            <div class="tt-preview-day">
-              <p class="tt-preview-day-label">${escapeHtml(ALL_DAY_MAP[dayCode] || dayCode)}</p>
-              ${daySlots
-                .map((s) => {
-                  const colors = colorMap.get(s.subject) || {
-                    stripe: "#4B3FD8",
-                    tint: "#FFFFFF"
-                  };
-                  if (s.free) {
-                    return `
-                      <div class="tt-preview-slot tt-preview-slot--free">
-                        <span class="num">${escapeHtml(s.start)}–${escapeHtml(s.end)}</span>
-                        <span class="muted">Free period</span>
-                      </div>
-                    `;
-                  }
-                  return `
-                    <div
-                      class="tt-preview-slot"
-                      style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
-                    >
-                      <span class="tt-preview-time num">${escapeHtml(s.start)}–${escapeHtml(s.end)}</span>
-                      <span class="tt-preview-subj">${escapeHtml(s.subject)}</span>
-                      <span class="tt-preview-meta num">${escapeHtml(s.type)} · ${s.units}u</span>
-                    </div>
-                  `;
-                })
-                .join("")}
-            </div>
-          `
-          )
-          .join("")}
-      </div>
-    `;
-  }
+    : `<p class="muted" style="margin: 0 0 12px; font-size: 14px;">No timetable imported yet.</p>`;
 
   const workingDays = ensureWorkingDaysMap();
   const workingEntries = Object.keys(workingDays)
@@ -2538,6 +2678,29 @@ function renderTimetableTab() {
       <p class="eyebrow">${TABS.timetable.eyebrow}</p>
       <h1 class="screen-title">${TABS.timetable.title}</h1>
     </header>
+
+    <section class="card">
+      <div class="week-nav-row">
+        <button id="prev-week-btn" type="button" class="day-arrow-btn" aria-label="Previous week">‹</button>
+        <div class="week-nav-center">
+          <h2 class="week-range-title num">${escapeHtml(weekRangeLabel)}</h2>
+        </div>
+        <button id="next-week-btn" type="button" class="day-arrow-btn" aria-label="Next week">›</button>
+      </div>
+      ${
+        grid.monday !== currentMonday
+          ? `
+            <div class="week-this-row">
+              <button id="jump-this-week-btn" type="button" class="pill-btn jump-today-btn">
+                This week
+              </button>
+            </div>
+          `
+          : ""
+      }
+      ${renderWeekGridHtml(grid, colorMap, today, Boolean(latest))}
+    </section>
+
     <section class="card">
       <h2 class="card-title">${TABS.timetable.cardTitle}</h2>
       ${summaryHtml}
@@ -2549,7 +2712,6 @@ function renderTimetableTab() {
           ${latest ? "Re-import Format X" : "Import timetable"}
         </button>
       </div>
-      ${weeklyPreviewHtml}
     </section>
 
     <section class="card">
@@ -2596,6 +2758,38 @@ function renderTimetableTab() {
       ${savedWorkingHtml}
     </section>
   `;
+
+  document.getElementById("prev-week-btn").addEventListener("click", () => {
+    timetableWeekStart = addDays(grid.monday, -7);
+    renderScreen();
+  });
+
+  document.getElementById("next-week-btn").addEventListener("click", () => {
+    timetableWeekStart = addDays(grid.monday, 7);
+    renderScreen();
+  });
+
+  const jumpWeekBtn = document.getElementById("jump-this-week-btn");
+  if (jumpWeekBtn) {
+    jumpWeekBtn.addEventListener("click", () => {
+      timetableWeekStart = getMondayOfWeek(todayDateStr());
+      renderScreen();
+    });
+  }
+
+  for (const cellBtn of screenEl.querySelectorAll(".week-cell")) {
+    cellBtn.addEventListener("click", () => {
+      const dateStr = cellBtn.dataset.date;
+      if (!dateStr) return;
+      clearSnackbar();
+      clearSubstitutionDraft();
+      showMarkHolidayForm = false;
+      todayHolidayLabelDraft = "";
+      selectedDate = dateStr;
+      activeTab = "today";
+      renderScreen();
+    });
+  }
 
   document.getElementById("open-editor-btn").addEventListener("click", () => {
     openTimetableEditor();

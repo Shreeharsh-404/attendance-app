@@ -954,6 +954,259 @@ h3 {
   border-bottom: none;
 }
 
+/* Weekly timetable grid */
+.week-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.week-nav-center {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+}
+
+.week-range-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.week-this-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.week-grid-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.week-grid {
+  display: grid;
+  gap: 4px;
+  align-items: stretch;
+  min-width: 100%;
+}
+
+.week-corner {
+  min-height: 1px;
+}
+
+.week-col-head {
+  text-align: center;
+  padding: 6px 2px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+}
+
+.week-col-head--today {
+  border-color: var(--accent);
+  background-color: rgba(75, 63, 216, 0.08);
+}
+
+.week-col-head--holiday {
+  opacity: 0.72;
+}
+
+.week-col-day {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.week-col-head--today .week-col-day {
+  color: var(--accent);
+}
+
+.week-col-num {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.week-time-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: right;
+  padding-right: 4px;
+  padding-top: 2px;
+  line-height: 1.1;
+  z-index: 1;
+}
+
+.week-grid-band {
+  border-top: 1px dashed var(--line);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.week-holiday-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  background-color: var(--paper);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  z-index: 1;
+}
+
+.week-cell {
+  position: relative;
+  z-index: 1;
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+  padding: 5px 5px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--stripe-color, var(--accent));
+  background-color: var(--card-tint, var(--card));
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  cursor: pointer;
+  transition: transform 150ms ease;
+}
+
+.week-cell:active {
+  transform: scale(0.97);
+}
+
+.week-cell--overlap {
+  margin-left: 6px;
+  z-index: 2;
+  box-shadow: 0 2px 6px rgba(30, 34, 48, 0.14);
+}
+
+.week-cell--free {
+  border: 1.5px dotted var(--line);
+  background-color: transparent;
+  color: var(--muted);
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
+.week-cell-top {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.week-cell-subj {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.week-cell-submeta {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.week-cell-changed {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background-color: rgba(75, 63, 216, 0.14);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.week-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  align-self: flex-end;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.week-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1.5px solid currentColor;
+  background-color: currentColor;
+}
+
+.week-status-badge.is-p {
+  color: var(--present);
+}
+
+.week-status-badge.is-a {
+  color: var(--absent);
+}
+
+.week-status-badge.is-od {
+  color: var(--od);
+}
+
+.week-status-badge.is-c {
+  color: var(--cancel);
+}
+
+.week-status-badge.is-auto .week-status-dot {
+  background-color: transparent;
+  border-style: dashed;
+}
+
+.week-status-badge.is-mixed {
+  color: var(--accent);
+}
+
+.week-status-badge.is-mixed .week-status-dot {
+  background: linear-gradient(90deg, var(--present) 50%, var(--absent) 50%);
+  border-color: var(--ink);
+}
+
+.week-status-badge.is-unmarked {
+  color: var(--muted);
+}
+
+.week-status-badge.is-unmarked .week-status-dot {
+  background-color: transparent;
+}
+
+.week-grid-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* Timetable preview & editor */
 .tt-preview-list {
   margin-top: 16px;
