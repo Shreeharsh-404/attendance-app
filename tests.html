@@ -72,6 +72,9 @@
       countsFor,
       formatPct,
       isAtOrAboveTarget,
+      adviceNow,
+      projection,
+      countRemainingUnits,
       getSubjectGroups,
       parseTimetable
     } from "./logic.js";
@@ -216,6 +219,89 @@
         countsFor(state, { subject: "OS" }),
         { taken: 2, attended: 2, od: 0, cancelled: 1 },
         "OS combined"
+      );
+    });
+
+    // Step 8 tests (spec 3.7)
+    test("adviceNow: a=30, t=40, P=75 -> can miss next 0", () => {
+      const adv = adviceNow(30, 40, 75);
+      assertEqual(adv.status, "above");
+      assertEqual(adv.canMiss, 0);
+      assertEqual(adv.text, "You can miss the next 0 classes in a row");
+    });
+
+    test("adviceNow: a=33, t=40, P=75 -> can miss next 4", () => {
+      const adv = adviceNow(33, 40, 75);
+      assertEqual(adv.status, "above");
+      assertEqual(adv.canMiss, 4);
+      assertEqual(adv.text, "You can miss the next 4 classes in a row");
+    });
+
+    test("adviceNow: a=28, t=40, P=75 -> must attend next 8", () => {
+      const adv = adviceNow(28, 40, 75);
+      assertEqual(adv.status, "below");
+      assertEqual(adv.mustAttend, 8);
+      assertEqual(adv.text, "Attend the next 8 classes in a row to reach 75%");
+    });
+
+    test('adviceNow: P=100 and already below target -> "Not reachable"', () => {
+      const adv = adviceNow(39, 40, 100);
+      assertEqual(adv.status, "below");
+      assertEqual(adv.reachable, false);
+      assertEqual(adv.text, "Not reachable");
+    });
+
+    test("projection: a=30, t=40, R=20, P=75 -> can miss up to 5 of 20 (must attend 15)", () => {
+      const res = projection(30, 40, 20, 75);
+      assertEqual(res.reachable, true);
+      assertEqual(res.canMiss, 5);
+      assertEqual(res.mustAttend, 15);
+      assertEqual(res.bestPct, "83.33%");
+      assertEqual(res.worstPct, "50.00%");
+    });
+
+    test("projection: when b < 0, reports not reachable with best possible percentage", () => {
+      const res = projection(10, 40, 10, 75);
+      assertEqual(res.reachable, false);
+      assertEqual(res.bestPct, "40.00%");
+      assertEqual(res.worstPct, "20.00%");
+    });
+
+    test("countRemainingUnits skips holidays, FREE slots, and marked units, and includes working Saturdays", () => {
+      const parsed = parseTimetable(`
+        TIMETABLE_V1
+        MON | 09:00-10:00 | DSA | class | 1
+        MON | 10:00-11:00 | FREE
+        MON | 11:00-13:00 | DSA | lab | 2
+        TUE | 09:00-10:00 | OS | class | 1
+      `);
+
+      const state = {
+        timetableVersions: [{ effectiveFrom: "2026-04-01", slots: parsed.slots }],
+        holidays: [{ from: "2026-04-07", to: "2026-04-07", label: "Break" }],
+        workingDays: {
+          "2026-04-11": { follow: "MON" } // Saturday following MON (3 DSA units)
+        },
+        records: {
+          // 2026-04-06 (Mon): s1 marked P, s3 has 1st hour marked and 2nd hour unmarked
+          "2026-04-06|s1": { units: ["P"], note: "", auto: false },
+          "2026-04-06|s3": { units: ["P", null], note: "", auto: false }
+        }
+      };
+
+      // Range Mon 2026-04-06 to Sat 2026-04-11:
+      // Mon 04-06: 1 unmarked unit (2nd unit of s3)
+      // Tue 04-07: holiday -> 0
+      // Sat 04-11: working MON -> 3 DSA units
+      assertEqual(
+        countRemainingUnits(state, "2026-04-11", {}, "2026-04-06"),
+        4,
+        "overall remaining"
+      );
+      assertEqual(
+        countRemainingUnits(state, "2026-04-11", { subject: "OS" }, "2026-04-06"),
+        0,
+        "OS remaining (Tue was holiday)"
       );
     });
 

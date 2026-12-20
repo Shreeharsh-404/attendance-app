@@ -672,6 +672,25 @@ h3 {
   margin-top: 2px;
 }
 
+.stats-advice {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.stats-advice.is-safe {
+  color: var(--safe);
+}
+
+.stats-advice.is-risk {
+  color: var(--risk);
+}
+
+.stats-advice.is-neutral {
+  color: var(--muted);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -788,6 +807,58 @@ h3 {
 .stats-split-pct {
   min-width: 60px;
   text-align: right;
+}
+
+/* Projection panel */
+.proj-result-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+}
+
+.proj-r-line {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.proj-headline {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.proj-headline.is-safe {
+  color: var(--safe);
+}
+
+.proj-headline.is-risk {
+  color: var(--risk);
+}
+
+.proj-detail {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.proj-bounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.proj-assumption {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 /* Forms, holidays, and working-day controls */

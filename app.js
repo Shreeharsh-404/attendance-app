@@ -16,6 +16,9 @@ import {
   countsFor,
   formatPct,
   isAtOrAboveTarget,
+  adviceNow,
+  projection,
+  countRemainingUnits,
   getSubjectGroups,
   parseTimetable,
   getLatestTimetableVersion,
@@ -132,6 +135,12 @@ let subDraftSubject = "";
 let subDraftType = "class";
 let subDraftUnits = "1";
 let subFormError = "";
+
+// UI-only transient state for Stats > Projection panel
+let projScope = "OVERALL";
+let projMode = "until-date"; // "until-date" | "manual-n"
+let projDateDraft = null;
+let projManualNDraft = "10";
 
 // UI-only transient state for Settings > Extra holidays
 let holidayFormFrom = "";
@@ -1303,9 +1312,146 @@ function getStatusTone(attended, taken, targetPct) {
   };
 }
 
+function getAdviceToneClass(advice) {
+  if (!advice || advice.status === "empty") return "is-neutral";
+  return advice.status === "above" ? "is-safe" : "is-risk";
+}
+
+function buildProjectionResultHtml(targetPct) {
+  const today = todayDateStr();
+  const filter = projScope === "OVERALL" ? {} : { subject: projScope };
+  const current = countsFor(state, filter);
+
+  if (projMode === "until-date") {
+    if (!projDateDraft) {
+      return `
+        <div class="proj-result-box">
+          <p class="muted" style="font-size: 14px;">
+            Pick your last teaching day above to count remaining classes.
+          </p>
+        </div>
+      `;
+    }
+
+    if (!parseDateLocal(projDateDraft)) {
+      return `
+        <div class="proj-result-box">
+          <p class="form-error" style="margin: 0;">Please choose a valid date.</p>
+        </div>
+      `;
+    }
+
+    const remaining = countRemainingUnits(state, projDateDraft, filter, today);
+    const pastNote =
+      projDateDraft < today
+        ? "Selected date is in the past — "
+        : `Remaining unmarked classes up to ${formatDateReadable(projDateDraft)}: `;
+
+    const res = projection(current.attended, current.taken, remaining, targetPct);
+    const summaryLine = `
+      <p class="proj-r-line num">
+        ${escapeHtml(pastNote)}<strong>R = ${res.remaining}</strong>
+      </p>
+    `;
+
+    return renderProjectionOutcomeHtml(current, res, summaryLine);
+  }
+
+  const trimmedN = String(projManualNDraft || "").trim();
+  if (!trimmedN) {
+    return `
+      <div class="proj-result-box">
+        <p class="muted" style="font-size: 14px;">
+          Type how many classes remain to calculate your projection.
+        </p>
+      </div>
+    `;
+  }
+
+  if (!/^\d+$/.test(trimmedN)) {
+    return `
+      <div class="proj-result-box">
+        <p class="form-error" style="margin: 0;">Enter a whole number of classes (0 or more).</p>
+      </div>
+    `;
+  }
+
+  const remaining = Number(trimmedN);
+  const res = projection(current.attended, current.taken, remaining, targetPct);
+  const summaryLine = `
+    <p class="proj-r-line num">
+      Current: <strong>${current.attended}/${current.taken}</strong> · Remaining: <strong>R = ${res.remaining}</strong>
+    </p>
+  `;
+
+  return renderProjectionOutcomeHtml(current, res, summaryLine);
+}
+
+function renderProjectionOutcomeHtml(current, res, summaryLine) {
+  if (current.taken <= 0 && res.remaining <= 0) {
+    return `
+      <div class="proj-result-box">
+        ${summaryLine}
+        <p class="muted" style="font-size: 14px; margin-top: 6px;">
+          No taken or remaining classes to project yet.
+        </p>
+        <p class="proj-assumption">
+          Assumes all remaining classes are held and counted (none cancelled or OD).
+        </p>
+      </div>
+    `;
+  }
+
+  const unitWord = res.remaining === 1 ? "class" : "classes";
+  let headlineHtml = "";
+
+  if (!res.reachable) {
+    headlineHtml = `
+      <p class="proj-headline is-risk">Target not reachable</p>
+      <p class="proj-detail num">
+        Best possible final percentage: <strong>${escapeHtml(res.bestPct)}</strong>
+        (${current.attended + res.remaining}/${current.taken + res.remaining})
+      </p>
+    `;
+  } else {
+    headlineHtml = `
+      <p class="proj-headline is-safe num">
+        You can miss up to <strong>${res.canMiss}</strong> of the <strong>${res.remaining}</strong> remaining ${unitWord}
+      </p>
+      <p class="proj-detail num">
+        You must attend at least <strong>${res.mustAttend}</strong>
+      </p>
+    `;
+  }
+
+  return `
+    <div class="proj-result-box">
+      ${summaryLine}
+      ${headlineHtml}
+      <div class="proj-bounds num">
+        <span>If all attended: <strong>${escapeHtml(res.bestPct)}</strong></span>
+        <span>If all missed: <strong>${escapeHtml(res.worstPct)}</strong></span>
+      </div>
+      <p class="proj-assumption">
+        Assumes all remaining classes are held and counted (none cancelled or OD).
+      </p>
+    </div>
+  `;
+}
+
 function renderStatsTab() {
   const targetPct = Number(state.settings?.targetPct ?? state.target ?? 75);
   const groups = getSubjectGroups(state);
+
+  if (projDateDraft === null) {
+    projDateDraft = state.lastTeachingDay || state.settings?.lastTeachingDay || "";
+  }
+  if (
+    projScope !== "OVERALL" &&
+    !groups.some((g) => g.subject === projScope)
+  ) {
+    projScope = "OVERALL";
+  }
 
   const headerHtml = `
     <header class="screen-header">
@@ -1332,6 +1478,8 @@ function renderStatsTab() {
   const overall = countsFor(state);
   const overallPct = formatPct(overall.attended, overall.taken);
   const overallTone = getStatusTone(overall.attended, overall.taken, targetPct);
+  const overallAdvice = adviceNow(overall.attended, overall.taken, targetPct);
+  const overallAdviceTone = getAdviceToneClass(overallAdvice);
   const overallStatusLabel =
     overall.taken <= 0
       ? "No classes taken yet"
@@ -1378,6 +1526,7 @@ function renderStatsTab() {
             OD: ${overall.od} · Cancelled: ${overall.cancelled}
           </p>
           <p class="stats-target-note num">Target: ${targetPct}%</p>
+          <p class="stats-advice num ${overallAdviceTone}">${escapeHtml(overallAdvice.text)}</p>
         </div>
       </div>
     </section>
@@ -1393,6 +1542,8 @@ function renderStatsTab() {
       const combined = countsFor(state, { subject: group.subject });
       const combinedPct = formatPct(combined.attended, combined.taken);
       const tone = getStatusTone(combined.attended, combined.taken, targetPct);
+      const advice = adviceNow(combined.attended, combined.taken, targetPct);
+      const adviceTone = getAdviceToneClass(advice);
       const hasSplit = group.hasClass && group.hasLab;
       const titleLabel = hasSplit
         ? `${group.subject} (combined)`
@@ -1446,13 +1597,143 @@ function renderStatsTab() {
           <p class="stats-subject-meta num">
             ${combined.attended} / ${combined.taken} units · OD: ${combined.od} · Cancelled: ${combined.cancelled}
           </p>
+          <p class="stats-advice num ${adviceTone}">${escapeHtml(advice.text)}</p>
           ${splitHtml}
         </section>
       `;
     })
     .join("");
 
-  screenEl.innerHTML = headerHtml + overallCardHtml + groupCardsHtml;
+  const scopeOptionsHtml = `
+    <option value="OVERALL" ${projScope === "OVERALL" ? "selected" : ""}>Overall</option>
+    ${groups
+      .map((g) => {
+        const label = g.hasClass && g.hasLab ? `${g.subject} (combined)` : g.subject;
+        return `<option value="${escapeHtml(g.subject)}" ${
+          projScope === g.subject ? "selected" : ""
+        }>${escapeHtml(label)}</option>`;
+      })
+      .join("")}
+  `;
+
+  const modeInputHtml =
+    projMode === "until-date"
+      ? `
+        <div class="field-group">
+          <label class="field-label" for="proj-date-input">Last teaching day</label>
+          <input
+            id="proj-date-input"
+            type="date"
+            class="text-input num"
+            value="${escapeHtml(projDateDraft)}"
+          >
+        </div>
+      `
+      : `
+        <div class="field-group">
+          <label class="field-label" for="proj-n-input">Remaining classes (N)</label>
+          <input
+            id="proj-n-input"
+            type="number"
+            min="0"
+            max="500"
+            step="1"
+            class="text-input num"
+            value="${escapeHtml(projManualNDraft)}"
+            placeholder="e.g. 20"
+          >
+        </div>
+      `;
+
+  const projectionCardHtml = `
+    <section class="card projection-card">
+      <h2 class="card-title">Projection</h2>
+      <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
+        See how many upcoming classes you can miss or must attend to hit ${targetPct}%.
+      </p>
+
+      <div class="field-group">
+        <label class="field-label" for="proj-scope-select">Calculate for</label>
+        <select id="proj-scope-select" class="select-input">
+          ${scopeOptionsHtml}
+        </select>
+      </div>
+
+      <div class="segmented-row" role="group" aria-label="Projection mode">
+        <button
+          id="proj-mode-date-btn"
+          type="button"
+          class="seg-btn"
+          aria-pressed="${projMode === "until-date" ? "true" : "false"}"
+        >Until last day</button>
+        <button
+          id="proj-mode-n-btn"
+          type="button"
+          class="seg-btn"
+          aria-pressed="${projMode === "manual-n" ? "true" : "false"}"
+        >If N remain</button>
+      </div>
+
+      ${modeInputHtml}
+
+      <div id="proj-result-area">
+        ${buildProjectionResultHtml(targetPct)}
+      </div>
+    </section>
+  `;
+
+  screenEl.innerHTML = headerHtml + overallCardHtml + groupCardsHtml + projectionCardHtml;
+
+  const scopeSelect = document.getElementById("proj-scope-select");
+  if (scopeSelect) {
+    scopeSelect.addEventListener("change", (e) => {
+      projScope = e.target.value || "OVERALL";
+      const resultArea = document.getElementById("proj-result-area");
+      if (resultArea) {
+        resultArea.innerHTML = buildProjectionResultHtml(targetPct);
+      }
+    });
+  }
+
+  const modeDateBtn = document.getElementById("proj-mode-date-btn");
+  if (modeDateBtn) {
+    modeDateBtn.addEventListener("click", () => {
+      projMode = "until-date";
+      renderScreen();
+    });
+  }
+
+  const modeNBtn = document.getElementById("proj-mode-n-btn");
+  if (modeNBtn) {
+    modeNBtn.addEventListener("click", () => {
+      projMode = "manual-n";
+      renderScreen();
+    });
+  }
+
+  const projDateInput = document.getElementById("proj-date-input");
+  if (projDateInput) {
+    projDateInput.addEventListener("change", (e) => {
+      projDateDraft = e.target.value || "";
+      state.lastTeachingDay = projDateDraft;
+      save(state);
+      const resultArea = document.getElementById("proj-result-area");
+      if (resultArea) {
+        resultArea.innerHTML = buildProjectionResultHtml(targetPct);
+      }
+    });
+  }
+
+  const projNInput = document.getElementById("proj-n-input");
+  if (projNInput) {
+    projNInput.addEventListener("input", (e) => {
+      projManualNDraft = e.target.value;
+      const resultArea = document.getElementById("proj-result-area");
+      if (resultArea) {
+        resultArea.innerHTML = buildProjectionResultHtml(targetPct);
+      }
+    });
+  }
 }
 
 function renderSaveDialogHtml() {

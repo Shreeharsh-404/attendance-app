@@ -644,6 +644,162 @@ export function isAtOrAboveTarget(attended, taken, targetPct) {
   return 100 * attended >= targetPct * taken;
 }
 
+function floorDiv(num, den) {
+  const rem = ((num % den) + den) % den;
+  return (num - rem) / den;
+}
+
+function ceilDiv(num, den) {
+  return floorDiv(num + den - 1, den);
+}
+
+/**
+ * Right-now bunk or attend advice using exact integer formulas.
+ * a = attended units, t = taken units, P = integer target percent.
+ */
+export function adviceNow(a, t, P) {
+  const attended = Math.max(0, Math.floor(Number(a) || 0));
+  const taken = Math.max(0, Math.floor(Number(t) || 0));
+  const target = Math.min(100, Math.max(0, Math.floor(Number(P) || 0)));
+
+  if (taken <= 0) {
+    return {
+      status: "empty",
+      reachable: true,
+      canMiss: 0,
+      mustAttend: 0,
+      text: "No classes taken yet."
+    };
+  }
+
+  if (isAtOrAboveTarget(attended, taken, target)) {
+    if (target <= 0) {
+      return {
+        status: "above",
+        reachable: true,
+        canMiss: null,
+        mustAttend: 0,
+        text: "Target met."
+      };
+    }
+    const k = floorDiv(100 * attended - target * taken, target);
+    const unitWord = k === 1 ? "class" : "classes";
+    return {
+      status: "above",
+      reachable: true,
+      canMiss: k,
+      mustAttend: 0,
+      text: `You can miss the next ${k} ${unitWord} in a row`
+    };
+  }
+
+  if (target >= 100) {
+    return {
+      status: "below",
+      reachable: false,
+      canMiss: 0,
+      mustAttend: null,
+      text: "Not reachable"
+    };
+  }
+
+  const x = ceilDiv(target * taken - 100 * attended, 100 - target);
+  const unitWord = x === 1 ? "class" : "classes";
+  return {
+    status: "below",
+    reachable: true,
+    canMiss: 0,
+    mustAttend: x,
+    text: `Attend the next ${x} ${unitWord} in a row to reach ${target}%`
+  };
+}
+
+/**
+ * Projects attendance over R remaining units against target P using integer math.
+ */
+export function projection(a, t, R, P) {
+  const attended = Math.max(0, Math.floor(Number(a) || 0));
+  const taken = Math.max(0, Math.floor(Number(t) || 0));
+  const remaining = Math.max(0, Math.floor(Number(R) || 0));
+  const target = Math.min(100, Math.max(0, Math.floor(Number(P) || 0)));
+
+  const totalAfter = taken + remaining;
+  const b = floorDiv(100 * attended + 100 * remaining - target * totalAfter, 100);
+  const bestPct = formatPct(attended + remaining, totalAfter);
+  const worstPct = formatPct(attended, totalAfter);
+
+  if (b < 0) {
+    return {
+      reachable: false,
+      remaining,
+      b,
+      canMiss: 0,
+      mustAttend: remaining,
+      bestPct,
+      worstPct
+    };
+  }
+
+  const canMiss = Math.min(b, remaining);
+  const mustAttend = remaining - canMiss;
+  return {
+    reachable: true,
+    remaining,
+    b,
+    canMiss,
+    mustAttend,
+    bestPct,
+    worstPct
+  };
+}
+
+/**
+ * Counts unmarked scheduled units from fromDateStr (default today) up to and
+ * including untilDateStr, following getScheduleForDate and getEffectiveUnitStatus.
+ */
+export function countRemainingUnits(
+  state,
+  untilDateStr,
+  filter = {},
+  fromDateStr = todayDateStr()
+) {
+  if (!parseDateLocal(fromDateStr) || !parseDateLocal(untilDateStr)) {
+    return 0;
+  }
+  if (untilDateStr < fromDateStr) {
+    return 0;
+  }
+
+  const subjectFilter = filter?.subject || "";
+  const typeFilter = filter?.type || "";
+
+  let remaining = 0;
+  let cur = fromDateStr;
+  let guard = 0;
+
+  while (cur <= untilDateStr && guard < 1000) {
+    guard += 1;
+    const schedule = getScheduleForDate(state, cur);
+    if (schedule.status === "classes") {
+      for (const slot of schedule.slots) {
+        if (slot.free) continue;
+        if (subjectFilter && slot.subject !== subjectFilter) continue;
+        if (typeFilter && slot.type !== typeFilter) continue;
+
+        for (let i = 0; i < slot.units; i++) {
+          const { status } = getEffectiveUnitStatus(state, cur, slot, i);
+          if (status === null) {
+            remaining += 1;
+          }
+        }
+      }
+    }
+    cur = addDays(cur, 1);
+  }
+
+  return remaining;
+}
+
 function collectAllSlots(state) {
   const all = [];
   const versions = Array.isArray(state?.timetableVersions)
