@@ -177,6 +177,103 @@ function getHolidaysList(state) {
   return [];
 }
 
+/**
+ * Removes dateStr from the extra holidays list, splitting any multi-day range
+ * into before/after ranges so only dateStr is removed.
+ * Returns { holidays, removedLabel }.
+ */
+export function removeDateFromHolidays(holidays, dateStr) {
+  if (!Array.isArray(holidays) || !parseDateLocal(dateStr)) {
+    return {
+      holidays: Array.isArray(holidays) ? holidays.slice() : [],
+      removedLabel: ""
+    };
+  }
+
+  const next = [];
+  let removedLabel = "";
+  let found = false;
+
+  for (const h of holidays) {
+    if (!h || !h.from) continue;
+    const from = h.from;
+    const to = h.to || h.from;
+
+    if (dateStr < from || dateStr > to) {
+      next.push({ from, to, label: h.label || "" });
+      continue;
+    }
+
+    if (!found) {
+      found = true;
+      removedLabel = h.label || "";
+    }
+
+    if (from < dateStr) {
+      next.push({
+        from,
+        to: addDays(dateStr, -1),
+        label: h.label || ""
+      });
+    }
+    if (dateStr < to) {
+      next.push({
+        from: addDays(dateStr, 1),
+        to,
+        label: h.label || ""
+      });
+    }
+  }
+
+  return { holidays: next, removedLabel };
+}
+
+/**
+ * Restores dateStr as an extra holiday with label, merging adjacent ranges
+ * that share the exact same label.
+ */
+export function restoreHolidayDate(holidays, dateStr, label = "") {
+  if (!parseDateLocal(dateStr)) {
+    return Array.isArray(holidays) ? holidays.slice() : [];
+  }
+
+  const cleanLabel = String(label || "");
+  const list = Array.isArray(holidays)
+    ? holidays
+        .filter((h) => h && h.from)
+        .map((h) => ({
+          from: h.from,
+          to: h.to || h.from,
+          label: String(h.label || "")
+        }))
+    : [];
+
+  if (list.some((h) => h.from <= dateStr && dateStr <= h.to)) {
+    return list;
+  }
+
+  list.push({ from: dateStr, to: dateStr, label: cleanLabel });
+  list.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+
+  const merged = [];
+  for (const item of list) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.label === item.label &&
+      addDays(prev.to, 1) >= item.from
+    ) {
+      if (item.to > prev.to) {
+        prev.to = item.to;
+      }
+    } else {
+      merged.push(item);
+    }
+  }
+
+  return merged;
+}
+
 function getWorkingDayEntry(state, dateStr) {
   const wd = state?.workingDays;
   if (!wd || typeof wd !== "object" || Array.isArray(wd)) return null;

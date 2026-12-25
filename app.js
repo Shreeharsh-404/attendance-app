@@ -17,6 +17,8 @@ import {
   getWeekGridModel,
   parseDateLocal,
   recordKey,
+  removeDateFromHolidays,
+  restoreHolidayDate,
   getScheduleForDate,
   getEffectiveUnitStatus,
   getMarkedDatesInRange,
@@ -153,6 +155,9 @@ let snackbarState = null;
 let snackbarTimer = null;
 let showMarkHolidayForm = false;
 let todayHolidayLabelDraft = "";
+let showWorkingDayPicker = false;
+let workingDayFollowDraft = "MON";
+const weekdayWorkingUndo = new Map();
 
 // UI-only transient state for Today > Change this class (substitution)
 let editingSubKey = null;
@@ -317,6 +322,9 @@ function resetTransientUiState() {
   clearSubstitutionDraft();
   showMarkHolidayForm = false;
   todayHolidayLabelDraft = "";
+  showWorkingDayPicker = false;
+  workingDayFollowDraft = "MON";
+  weekdayWorkingUndo.clear();
   showImport = false;
   importDraftText = "";
   showEditor = false;
@@ -1286,6 +1294,10 @@ function renderTodayTab() {
   const schedule = getScheduleForDate(state, selectedDate);
   const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
   const subjectChoices = getSubjectGroups(state).map((g) => g.subject);
+  const dayCode = schedule.dayCode || getDayCode(selectedDate);
+  const isWeekend = dayCode === "SAT" || dayCode === "SUN";
+  const isMarkedWorking =
+    Boolean(schedule.isWorkingDay) || weekdayWorkingUndo.has(selectedDate);
 
   const workingBadgeHtml = schedule.isWorkingDay
     ? `
@@ -1297,9 +1309,18 @@ function renderTodayTab() {
     `
     : "";
 
-  const markHolidayLinkHtml =
-    schedule.status !== "holiday"
-      ? `
+  let dayActionLinkHtml = "";
+  if (schedule.status !== "holiday") {
+    if (isMarkedWorking) {
+      dayActionLinkHtml = `
+        <div class="today-actions-row">
+          <button id="back-to-holiday-btn" type="button" class="text-link-btn">
+            Back to holiday
+          </button>
+        </div>
+      `;
+    } else {
+      dayActionLinkHtml = `
         <div class="today-actions-row" id="mark-holiday-trigger-row" ${
           showMarkHolidayForm ? "hidden" : ""
         }>
@@ -1307,8 +1328,9 @@ function renderTodayTab() {
             Mark this day as holiday
           </button>
         </div>
-      `
-      : "";
+      `;
+    }
+  }
 
   const headerHtml = `
     <header class="today-header">
@@ -1335,12 +1357,12 @@ function renderTodayTab() {
         }
       </div>
       ${workingBadgeHtml}
-      ${markHolidayLinkHtml}
+      ${dayActionLinkHtml}
     </header>
   `;
 
   const inlineHolidayFormHtml =
-    schedule.status !== "holiday"
+    schedule.status !== "holiday" && !isMarkedWorking
       ? `
         <div
           id="today-holiday-collapsible"
@@ -1376,6 +1398,44 @@ function renderTodayTab() {
   let bodyHtml = "";
 
   if (schedule.status === "holiday") {
+    const weekendPickerHtml = isWeekend
+      ? `
+        <div
+          id="today-working-collapsible"
+          class="collapsible ${showWorkingDayPicker ? "is-open" : ""}"
+        >
+          <div class="collapsible-inner">
+            <div class="today-working-picker">
+              <div class="field-group">
+                <label class="field-label" for="today-working-follow-select">
+                  Follow which weekday's timetable?
+                </label>
+                <select id="today-working-follow-select" class="select-input">
+                  ${WEEKDAY_OPTIONS.map(
+                    (w) => `
+                    <option value="${w.code}" ${
+                      workingDayFollowDraft === w.code ? "selected" : ""
+                    }>${w.name}</option>
+                  `
+                  ).join("")}
+                </select>
+              </div>
+              <div class="btn-row">
+                <button
+                  id="today-confirm-working-btn"
+                  type="button"
+                  class="pill-btn pill-btn--accent btn-sm"
+                >Confirm working day</button>
+                <button id="today-cancel-working-btn" type="button" class="pill-btn btn-sm">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+      : "";
+
     if (schedule.holidayReason === "extra") {
       const rangeNote =
         schedule.holidayRange && schedule.holidayRange.to > schedule.holidayRange.from
@@ -1383,25 +1443,51 @@ function renderTodayTab() {
               schedule.holidayRange.to
             )})`
           : "";
+
+      const primaryActionHtml = isWeekend
+        ? `
+          <button
+            id="today-open-working-picker-btn"
+            type="button"
+            class="pill-btn pill-btn--accent btn-sm"
+            ${showWorkingDayPicker ? "hidden" : ""}
+          >Mark as working day</button>
+        `
+        : `
+          <button
+            id="today-mark-working-btn"
+            type="button"
+            class="pill-btn pill-btn--accent btn-sm"
+          >Mark as working day</button>
+        `;
+
       bodyHtml = `
         <section class="card">
           <h2 class="card-title">${escapeHtml(schedule.label || "Holiday")}</h2>
           <p class="muted">Extra holiday${escapeHtml(rangeNote)} — enjoy your day off.</p>
           <div class="btn-row" style="margin-top: 12px;">
-            <button id="remove-today-holiday-btn" type="button" class="pill-btn btn-sm btn-danger-outline">
-              Remove holiday
-            </button>
+            ${primaryActionHtml}
             <button id="manage-holidays-btn" type="button" class="text-link-btn">
               Manage in Settings
             </button>
           </div>
+          ${weekendPickerHtml}
         </section>
       `;
     } else {
       bodyHtml = `
         <section class="card">
           <h2 class="card-title">Weekend</h2>
-          <p class="muted">No classes scheduled — mark a working weekend day in Timetable if needed.</p>
+          <p class="muted">No classes scheduled.</p>
+          <div class="btn-row" style="margin-top: 12px;">
+            <button
+              id="today-open-working-picker-btn"
+              type="button"
+              class="pill-btn pill-btn--accent btn-sm"
+              ${showWorkingDayPicker ? "hidden" : ""}
+            >Mark as working day</button>
+          </div>
+          ${weekendPickerHtml}
         </section>
       `;
     }
@@ -1672,6 +1758,7 @@ function renderTodayTab() {
     clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
+    showWorkingDayPicker = false;
     selectedDate = addDays(selectedDate, -1);
     renderScreen();
   });
@@ -1681,6 +1768,7 @@ function renderTodayTab() {
     clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
+    showWorkingDayPicker = false;
     selectedDate = addDays(selectedDate, 1);
     renderScreen();
   });
@@ -1691,6 +1779,7 @@ function renderTodayTab() {
     clearSubstitutionDraft();
     showMarkHolidayForm = false;
     todayHolidayLabelDraft = "";
+    showWorkingDayPicker = false;
     selectedDate = e.target.value;
     renderScreen();
   });
@@ -1702,7 +1791,36 @@ function renderTodayTab() {
       clearSubstitutionDraft();
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
+      showWorkingDayPicker = false;
       selectedDate = todayDateStr();
+      renderScreen();
+    });
+  }
+
+  // Wire "Back to holiday" undo link
+  const backToHolidayBtn = document.getElementById("back-to-holiday-btn");
+  if (backToHolidayBtn) {
+    backToHolidayBtn.addEventListener("click", () => {
+      clearSnackbar();
+      clearSubstitutionDraft();
+      showMarkHolidayForm = false;
+      showWorkingDayPicker = false;
+
+      if (isWeekend) {
+        const map = ensureWorkingDaysMap();
+        delete map[selectedDate];
+      }
+      if (weekdayWorkingUndo.has(selectedDate)) {
+        const undo = weekdayWorkingUndo.get(selectedDate);
+        state.holidays = restoreHolidayDate(
+          ensureHolidaysArray(),
+          selectedDate,
+          undo?.label || ""
+        );
+        weekdayWorkingUndo.delete(selectedDate);
+      }
+
+      save(state);
       renderScreen();
     });
   }
@@ -1757,27 +1875,73 @@ function renderTodayTab() {
       clearSubstitutionDraft();
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
+      weekdayWorkingUndo.delete(selectedDate);
       renderScreen();
     });
   }
 
-  // Wire extra holiday card actions
-  const removeTodayHolidayBtn = document.getElementById("remove-today-holiday-btn");
-  if (removeTodayHolidayBtn) {
-    removeTodayHolidayBtn.addEventListener("click", () => {
-      const range = schedule.holidayRange;
-      if (range && range.to > range.from) {
-        const ok = window.confirm(
-          `This holiday covers a range (${range.from} to ${range.to}). Remove the entire holiday range?`
+  // Wire "Mark as working day" on weekday extra holiday (splits range if needed)
+  const markWorkingWeekdayBtn = document.getElementById("today-mark-working-btn");
+  if (markWorkingWeekdayBtn) {
+    markWorkingWeekdayBtn.addEventListener("click", () => {
+      clearSnackbar();
+      clearSubstitutionDraft();
+      const { holidays, removedLabel } = removeDateFromHolidays(
+        ensureHolidaysArray(),
+        selectedDate
+      );
+      state.holidays = holidays;
+      weekdayWorkingUndo.set(selectedDate, { label: removedLabel });
+      save(state);
+      renderScreen();
+    });
+  }
+
+  // Wire "Mark as working day" weekend picker
+  const openWorkingPickerBtn = document.getElementById("today-open-working-picker-btn");
+  const workingCollapsible = document.getElementById("today-working-collapsible");
+  if (openWorkingPickerBtn && workingCollapsible) {
+    openWorkingPickerBtn.addEventListener("click", () => {
+      showWorkingDayPicker = true;
+      openWorkingPickerBtn.hidden = true;
+      workingCollapsible.classList.add("is-open");
+    });
+  }
+
+  const workingFollowSelect = document.getElementById("today-working-follow-select");
+  if (workingFollowSelect) {
+    workingFollowSelect.addEventListener("change", (e) => {
+      workingDayFollowDraft = e.target.value || "MON";
+    });
+  }
+
+  const cancelWorkingBtn = document.getElementById("today-cancel-working-btn");
+  if (cancelWorkingBtn && workingCollapsible) {
+    cancelWorkingBtn.addEventListener("click", () => {
+      showWorkingDayPicker = false;
+      workingCollapsible.classList.remove("is-open");
+      if (openWorkingPickerBtn) openWorkingPickerBtn.hidden = false;
+    });
+  }
+
+  const confirmWorkingBtn = document.getElementById("today-confirm-working-btn");
+  if (confirmWorkingBtn) {
+    confirmWorkingBtn.addEventListener("click", () => {
+      clearSnackbar();
+      clearSubstitutionDraft();
+      if (schedule.holidayReason === "extra") {
+        const { holidays, removedLabel } = removeDateFromHolidays(
+          ensureHolidaysArray(),
+          selectedDate
         );
-        if (!ok) return;
+        state.holidays = holidays;
+        weekdayWorkingUndo.set(selectedDate, { label: removedLabel });
       }
-      const holidays = ensureHolidaysArray();
-      if (typeof schedule.holidayIndex === "number" && holidays[schedule.holidayIndex]) {
-        holidays.splice(schedule.holidayIndex, 1);
-        save(state);
-        renderScreen();
-      }
+      const map = ensureWorkingDaysMap();
+      map[selectedDate] = { follow: workingDayFollowDraft || "MON" };
+      save(state);
+      showWorkingDayPicker = false;
+      renderScreen();
     });
   }
 
@@ -3834,6 +3998,7 @@ function renderTimetableTab() {
       clearSubstitutionDraft();
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
+      showWorkingDayPicker = false;
       selectedDate = dateStr;
       activeTab = "today";
       animateScreenTransition();
@@ -4640,6 +4805,7 @@ for (const btn of tabButtons) {
     showEditor = false;
     editorSaveDialog = null;
     showMarkHolidayForm = false;
+    showWorkingDayPicker = false;
     showResetConfirm = false;
     settingsStatusMsg = "";
     backupStatusMsg = "";
