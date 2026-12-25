@@ -4,7 +4,7 @@ called "Attendance Tracker", following the spec I paste.
 
 RULES
 1. Plain HTML, CSS and JavaScript (ES modules) only. No frameworks, no npm,
-   no build tools, no CDN links, no web fonts. It must work fully offline.
+   no build tools, no CDN links, no web fonts (local files in /fonts are allowed). It must work fully offline.
 2. Always give COMPLETE files, never "rest unchanged" or "...". Put the exact
    file name above each code block.
 3. Change as little as possible. Do not touch files I did not ask about.
@@ -24,27 +24,25 @@ RULES
 9. Explain any new concept in one or two plain sentences.
 10. Mobile first (360px wide), tap targets at least 44px.
 
-DESIGN: "Notebook & Stamps" (use exactly these tokens, light theme only)
-:root {
-  --paper:#FBF7F0; --card:#FFFFFF; --ink:#1E2230; --muted:#7A7F8C;
-  --line:#E8E0D2; --accent:#4B3FD8;
-  --present:#2F9E6E; --absent:#E5533D; --od:#3B82C4; --cancel:#8B90A0;
-  --safe:#2F9E6E; --risk:#E5533D;
-  --radius:16px; --shadow:0 2px 0 rgba(30,34,48,.06);
-}
-Subject highlighter colours (assign in order, one per subject):
+DESIGN: "Ocean" (light and dark themes, set by data-theme on <html>)
+Light: --paper:#F4F1EA; --card:#FFFFFF; --ink:#17323A; --muted:#6B7F85;
+  --line:#E2DCCF; --accent:#0F8B8D; --accent-soft:#D6EEEE;
+  --present:#2E9E6B; --absent:#E5533D; --od:#3B82C4; --cancel:#8B96A0;
+Dark: --paper:#0F1A1D; --card:#17262A; --ink:#E7F1F0; --muted:#8FA5A8;
+  --line:#25393D; --accent:#3CC4C4; --accent-soft:#17383B;
+  --present:#4CC38A; --absent:#FF7A63; --od:#6AA8E8; --cancel:#9AA7B0;
+Always: --safe = --present, --risk = --absent, --radius:16px.
+Never hard-code colours; use the variables only.
+Subject colours (same hues in both themes; on dark use them at ~25%
+opacity as the tint, full colour for the left stripe):
 #FFD966 #9FE0C5 #FFB8A8 #B9C8FF #E6C2FF #FFC98A #A8E3F0 #D5E8A0
-Use as a soft tint background plus a 4px left stripe on cards.
-Fonts: headings ui-serif, Georgia, serif. Body system-ui, sans-serif.
-Numbers use font-variant-numeric: tabular-nums. 8px spacing grid.
-Cards: white, 16px radius, flat soft shadow. Buttons: pills (999px).
-Status buttons P/A/OD/C are 44px round "stamps": outlined when idle; when
-selected, filled with the status colour, rotated -4deg, with a 150ms press
-animation. "Present (auto)" is a dashed, lighter stamp.
-Today screen: big serif date (32px) with weekday in small caps above it.
-Overall percentage: an SVG progress ring that animates on load.
-Free periods: dotted outline, greyed, no buttons.
-Bottom tab bar with 4 tabs: Today, Timetable, Stats, Settings.
-Animations max 200ms and disabled under prefers-reduced-motion.
-Never rely on colour alone: stamps always show their letters.
-Friendly one-line empty states.
+Font: Poppins (local files in /fonts: 400, 500, 600) for everything.
+Headings 600. Numbers use font-variant-numeric: tabular-nums.
+8px spacing grid. Cards: --card background, 16px radius, soft shadow.
+Buttons: pills. Status stamps P/A/OD/C: about 34px circles with a 44px tap
+area; selected = filled with status colour, slight tilt, 150ms press.
+"Present (auto)" is dashed and lighter. Free periods: dotted, greyed.
+Motion: 150-200ms ease. Tab change = fade + 8px slide. Buttons press to
+scale .97. Collapsible sections animate open and closed. Theme change
+fades. Disabled under prefers-reduced-motion.
+Never rely on colour alone: stamps always show letters.

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v9";
+const CACHE_VERSION = "v10";
 const CACHE_NAME = `attendance-${CACHE_VERSION}`;
 
 const APP_FILES = [
@@ -8,7 +8,10 @@ const APP_FILES = [
   "./app.js",
   "./logic.js",
   "./store.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./fonts/poppins-400.woff2",
+  "./fonts/poppins-500.woff2",
+  "./fonts/poppins-600.woff2"
 ];
 
 self.addEventListener("install", (event) => {

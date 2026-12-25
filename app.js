@@ -71,6 +71,18 @@ MON | 09:00-10:00 | DSA | class | 1
 MON | 10:00-11:00 | FREE
 MON | 14:00-16:00 | DSA | lab | 2`;
 
+const THEME_STORAGE_KEY = "attendance-theme";
+const SUBJECT_COLOR_VARS = [
+  "var(--sub-1)",
+  "var(--sub-2)",
+  "var(--sub-3)",
+  "var(--sub-4)",
+  "var(--sub-5)",
+  "var(--sub-6)",
+  "var(--sub-7)",
+  "var(--sub-8)"
+];
+
 const STATUS_LIST = ["P", "A", "OD", "C"];
 const STATUS_NAMES = {
   P: "Present",
@@ -148,6 +160,7 @@ let subDraftSubject = "";
 let subDraftType = "class";
 let subDraftUnits = "1";
 let subFormError = "";
+let subCloseTimer = null;
 
 // UI-only transient state for Stats > Projection panel
 let projScope = "OVERALL";
@@ -200,6 +213,89 @@ let editorSaveDialog = null;
 const screenEl = document.getElementById("screen");
 const tabBarEl = document.getElementById("tab-bar");
 const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+
+const systemDarkQuery = window.matchMedia
+  ? window.matchMedia("(prefers-color-scheme: dark)")
+  : null;
+
+function normalizeThemeChoice(val) {
+  return val === "light" || val === "dark" || val === "auto" ? val : "auto";
+}
+
+function getThemeChoice() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "light" || stored === "dark" || stored === "auto") {
+      return stored;
+    }
+  } catch {}
+  return normalizeThemeChoice(state.theme);
+}
+
+function applyTheme(choice) {
+  const valid = normalizeThemeChoice(choice);
+  const resolved =
+    valid === "auto"
+      ? systemDarkQuery && systemDarkQuery.matches
+        ? "dark"
+        : "light"
+      : valid;
+
+  document.documentElement.setAttribute("data-theme", resolved);
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", resolved === "dark" ? "#0F1A1D" : "#0F8B8D");
+  }
+}
+
+function setThemeChoice(choice) {
+  const valid = normalizeThemeChoice(choice);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, valid);
+  } catch {}
+  state.theme = valid;
+  save(state);
+  applyTheme(valid);
+}
+
+function syncThemeFromState() {
+  const valid = normalizeThemeChoice(state.theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, valid);
+  } catch {}
+  applyTheme(valid);
+}
+
+if (systemDarkQuery) {
+  const onSystemThemeChange = () => {
+    if (getThemeChoice() === "auto") {
+      applyTheme("auto");
+    }
+  };
+  if (systemDarkQuery.addEventListener) {
+    systemDarkQuery.addEventListener("change", onSystemThemeChange);
+  } else if (systemDarkQuery.addListener) {
+    systemDarkQuery.addListener(onSystemThemeChange);
+  }
+}
+
+function animateScreenTransition() {
+  if (!screenEl) return;
+  screenEl.classList.remove("is-entering");
+  void screenEl.offsetWidth;
+  screenEl.classList.add("is-entering");
+}
+
+function buildThemeSubjectMap(rawColorMap) {
+  const mapped = new Map();
+  let idx = 0;
+  for (const subject of rawColorMap.keys()) {
+    mapped.set(subject, SUBJECT_COLOR_VARS[idx % SUBJECT_COLOR_VARS.length]);
+    idx++;
+  }
+  return mapped;
+}
 
 function escapeHtml(str) {
   return String(str)
@@ -269,6 +365,10 @@ function ensureSubstitutionsMap() {
 }
 
 function clearSubstitutionDraft() {
+  if (subCloseTimer) {
+    clearTimeout(subCloseTimer);
+    subCloseTimer = null;
+  }
   editingSubKey = null;
   subDraftSubject = "";
   subDraftType = "class";
@@ -365,6 +465,7 @@ function exportBackupFile() {
   const today = todayDateStr();
   const payload = createBackupObject({
     ...state,
+    theme: getThemeChoice(),
     lastExportDate: today
   });
   const json = JSON.stringify(payload, null, 2);
@@ -997,6 +1098,7 @@ function renderSetupWizard() {
       if (latestParsed.errors.length > 0 || latestParsed.slots.length === 0) return;
       setupError = "";
       setupStep = 2;
+      animateScreenTransition();
       renderScreen();
     });
 
@@ -1025,12 +1127,14 @@ function renderSetupWizard() {
     if (confirmRestoreBtn && setupPendingBackup) {
       confirmRestoreBtn.addEventListener("click", () => {
         state = restoreBackupState(setupPendingBackup.state);
+        syncThemeFromState();
         setupPendingBackup = null;
         setupBackupError = "";
         resetTransientUiState();
         activeTab = "today";
         selectedDate = todayDateStr();
         timetableWeekStart = getMondayOfWeek(selectedDate);
+        animateScreenTransition();
         renderScreen();
       });
     }
@@ -1056,6 +1160,7 @@ function renderSetupWizard() {
     document.getElementById("setup-back-2-btn").addEventListener("click", () => {
       setupError = "";
       setupStep = 1;
+      animateScreenTransition();
       renderScreen();
     });
 
@@ -1067,6 +1172,7 @@ function renderSetupWizard() {
       }
       setupError = "";
       setupStep = 3;
+      animateScreenTransition();
       renderScreen();
     });
     return;
@@ -1086,6 +1192,7 @@ function renderSetupWizard() {
     document.getElementById("setup-back-3-btn").addEventListener("click", () => {
       setupError = "";
       setupStep = 2;
+      animateScreenTransition();
       renderScreen();
     });
 
@@ -1104,6 +1211,7 @@ function renderSetupWizard() {
       }
       setupError = "";
       setupStep = 4;
+      animateScreenTransition();
       renderScreen();
     });
     return;
@@ -1118,6 +1226,7 @@ function renderSetupWizard() {
   document.getElementById("setup-back-4-btn").addEventListener("click", () => {
     setupError = "";
     setupStep = 3;
+    animateScreenTransition();
     renderScreen();
   });
 
@@ -1145,6 +1254,7 @@ function renderSetupWizard() {
     const effectiveFrom = setupSemesterStart || todayDateStr();
     state = {
       ...state,
+      theme: getThemeChoice(),
       setupDone: true,
       createdDate: state.createdDate || todayDateStr(),
       semesterStart: setupSemesterStart,
@@ -1165,6 +1275,7 @@ function renderSetupWizard() {
     activeTab = "today";
     selectedDate = todayDateStr();
     timetableWeekStart = getMondayOfWeek(selectedDate);
+    animateScreenTransition();
     renderScreen();
   });
 }
@@ -1173,7 +1284,7 @@ function renderTodayTab() {
   const today = todayDateStr();
   const header = formatTodayHeader(selectedDate);
   const schedule = getScheduleForDate(state, selectedDate);
-  const colorMap = getSubjectColorMap(state);
+  const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
   const subjectChoices = getSubjectGroups(state).map((g) => g.subject);
 
   const workingBadgeHtml = schedule.isWorkingDay
@@ -1187,9 +1298,11 @@ function renderTodayTab() {
     : "";
 
   const markHolidayLinkHtml =
-    schedule.status !== "holiday" && !showMarkHolidayForm
+    schedule.status !== "holiday"
       ? `
-        <div class="today-actions-row">
+        <div class="today-actions-row" id="mark-holiday-trigger-row" ${
+          showMarkHolidayForm ? "hidden" : ""
+        }>
           <button id="open-mark-holiday-btn" type="button" class="text-link-btn">
             Mark this day as holiday
           </button>
@@ -1227,29 +1340,36 @@ function renderTodayTab() {
   `;
 
   const inlineHolidayFormHtml =
-    schedule.status !== "holiday" && showMarkHolidayForm
+    schedule.status !== "holiday"
       ? `
-        <section class="card">
-          <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
-          <div class="field-group">
-            <label class="field-label" for="today-holiday-label">Label (optional)</label>
-            <input
-              id="today-holiday-label"
-              type="text"
-              class="text-input"
-              value="${escapeHtml(todayHolidayLabelDraft)}"
-              placeholder="e.g. Diwali, Rain holiday"
-            >
+        <div
+          id="today-holiday-collapsible"
+          class="collapsible ${showMarkHolidayForm ? "is-open" : ""}"
+        >
+          <div class="collapsible-inner">
+            <section class="card">
+              <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
+              <div class="field-group">
+                <label class="field-label" for="today-holiday-label">Label (optional)</label>
+                <input
+                  id="today-holiday-label"
+                  type="text"
+                  class="text-input"
+                  value="${escapeHtml(todayHolidayLabelDraft)}"
+                  placeholder="e.g. Diwali, Rain holiday"
+                >
+              </div>
+              <div class="btn-row">
+                <button id="confirm-today-holiday-btn" type="button" class="pill-btn pill-btn--accent">
+                  Mark holiday
+                </button>
+                <button id="cancel-today-holiday-btn" type="button" class="pill-btn">
+                  Cancel
+                </button>
+              </div>
+            </section>
           </div>
-          <div class="btn-row">
-            <button id="confirm-today-holiday-btn" type="button" class="pill-btn pill-btn--accent">
-              Mark holiday
-            </button>
-            <button id="cancel-today-holiday-btn" type="button" class="pill-btn">
-              Cancel
-            </button>
-          </div>
-        </section>
+        </div>
       `
       : "";
 
@@ -1366,6 +1486,13 @@ function renderTodayTab() {
       .map((slot) => {
         const key = recordKey(selectedDate, slot.id);
         const isEditingSub = editingSubKey === key;
+        const subCollapsibleHtml = `
+          <div class="collapsible ${isEditingSub ? "is-open" : ""}" data-sub-collapsible="${escapeHtml(key)}">
+            <div class="collapsible-inner">
+              ${isEditingSub ? renderSubstitutionEditor(slot, subjectChoices) : ""}
+            </div>
+          </div>
+        `;
 
         if (slot.free) {
           return `
@@ -1382,7 +1509,7 @@ function renderTodayTab() {
                   data-slot-id="${escapeHtml(slot.id)}"
                 >Change this class</button>
               </div>
-              ${isEditingSub ? renderSubstitutionEditor(slot, subjectChoices) : ""}
+              ${subCollapsibleHtml}
             </section>
           `;
         }
@@ -1400,10 +1527,7 @@ function renderTodayTab() {
         );
         const showNoteField = needsNote || noteText.length > 0 || openNoteKeys.has(key);
 
-        const colors = colorMap.get(slot.subject) || {
-          stripe: "#4B3FD8",
-          tint: "#FFFFFF"
-        };
+        const stripeVar = colorMap.get(slot.subject) || "var(--accent)";
 
         const splitToggleHtml =
           slot.units > 1
@@ -1494,7 +1618,7 @@ function renderTodayTab() {
         return `
           <section
             class="card class-card"
-            style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+            style="--stripe-color: ${stripeVar};"
           >
             <div class="class-top">
               <div class="class-meta">
@@ -1528,7 +1652,7 @@ function renderTodayTab() {
               >Change this class</button>
               ${revertBtnHtml}
             </div>
-            ${isEditingSub ? renderSubstitutionEditor(slot, subjectChoices) : ""}
+            ${subCollapsibleHtml}
           </section>
         `;
       })
@@ -1583,16 +1707,23 @@ function renderTodayTab() {
     });
   }
 
-  // Wire "Mark this day as holiday" flow
+  // Wire "Mark this day as holiday" flow with smooth open/close
   const openMarkHolidayBtn = document.getElementById("open-mark-holiday-btn");
-  if (openMarkHolidayBtn) {
+  const holidayCollapsible = document.getElementById("today-holiday-collapsible");
+  const holidayTriggerRow = document.getElementById("mark-holiday-trigger-row");
+
+  if (openMarkHolidayBtn && holidayCollapsible) {
     openMarkHolidayBtn.addEventListener("click", () => {
       clearSubstitutionDraft();
       showMarkHolidayForm = true;
       todayHolidayLabelDraft = "";
-      renderScreen();
+      if (holidayTriggerRow) holidayTriggerRow.hidden = true;
+      holidayCollapsible.classList.add("is-open");
       const input = document.getElementById("today-holiday-label");
-      if (input) input.focus();
+      if (input) {
+        input.value = "";
+        input.focus();
+      }
     });
   }
 
@@ -1604,11 +1735,12 @@ function renderTodayTab() {
   }
 
   const cancelTodayHolidayBtn = document.getElementById("cancel-today-holiday-btn");
-  if (cancelTodayHolidayBtn) {
+  if (cancelTodayHolidayBtn && holidayCollapsible) {
     cancelTodayHolidayBtn.addEventListener("click", () => {
       showMarkHolidayForm = false;
       todayHolidayLabelDraft = "";
-      renderScreen();
+      holidayCollapsible.classList.remove("is-open");
+      if (holidayTriggerRow) holidayTriggerRow.hidden = false;
     });
   }
 
@@ -1653,6 +1785,7 @@ function renderTodayTab() {
   if (manageHolidaysBtn) {
     manageHolidaysBtn.addEventListener("click", () => {
       activeTab = "settings";
+      animateScreenTransition();
       renderScreen();
     });
   }
@@ -1661,6 +1794,7 @@ function renderTodayTab() {
   if (goTimetableBtn) {
     goTimetableBtn.addEventListener("click", () => {
       activeTab = "timetable";
+      animateScreenTransition();
       renderScreen();
     });
   }
@@ -1752,6 +1886,21 @@ function renderTodayTab() {
     });
   }
 
+  function closeSubstitutionSmoothly(key) {
+    const wrapper = screenEl.querySelector(`[data-sub-collapsible="${CSS.escape(key)}"]`);
+    if (wrapper) {
+      wrapper.classList.remove("is-open");
+      if (subCloseTimer) clearTimeout(subCloseTimer);
+      subCloseTimer = setTimeout(() => {
+        clearSubstitutionDraft();
+        renderScreen();
+      }, 180);
+    } else {
+      clearSubstitutionDraft();
+      renderScreen();
+    }
+  }
+
   // Wire "Change this class" triggers
   for (const btn of screenEl.querySelectorAll(".change-class-btn")) {
     btn.addEventListener("click", () => {
@@ -1760,9 +1909,13 @@ function renderTodayTab() {
       if (!slot) return;
 
       if (editingSubKey === key) {
-        clearSubstitutionDraft();
-        renderScreen();
+        closeSubstitutionSmoothly(key);
         return;
+      }
+
+      if (subCloseTimer) {
+        clearTimeout(subCloseTimer);
+        subCloseTimer = null;
       }
 
       editingSubKey = key;
@@ -1771,6 +1924,13 @@ function renderTodayTab() {
       subDraftUnits = String(slot.units > 0 ? slot.units : 1);
       subFormError = "";
       renderScreen();
+
+      const wrapper = screenEl.querySelector(`[data-sub-collapsible="${CSS.escape(key)}"]`);
+      if (wrapper) {
+        wrapper.classList.remove("is-open");
+        void wrapper.offsetWidth;
+        wrapper.classList.add("is-open");
+      }
 
       const input = document.getElementById("sub-subject-input");
       if (input) input.focus();
@@ -1837,10 +1997,9 @@ function renderTodayTab() {
     });
   }
 
-  if (cancelSubBtn) {
+  if (cancelSubBtn && editingSubKey) {
     cancelSubBtn.addEventListener("click", () => {
-      clearSubstitutionDraft();
-      renderScreen();
+      closeSubstitutionSmoothly(editingSubKey);
     });
   }
 
@@ -2070,6 +2229,7 @@ function renderStatsTab() {
     wireBackupReminderBanner();
     document.getElementById("stats-go-timetable-btn").addEventListener("click", () => {
       activeTab = "timetable";
+      animateScreenTransition();
       renderScreen();
     });
     return;
@@ -2132,13 +2292,10 @@ function renderStatsTab() {
     </section>
   `;
 
-  const colorMap = getSubjectColorMap(state);
+  const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
   const groupCardsHtml = groups
     .map((group) => {
-      const colors = colorMap.get(group.subject) || {
-        stripe: "#4B3FD8",
-        tint: "#FFFFFF"
-      };
+      const stripeVar = colorMap.get(group.subject) || "var(--accent)";
       const combined = countsFor(state, { subject: group.subject });
       const combinedPct = formatPct(combined.attended, combined.taken);
       const tone = getStatusTone(combined.attended, combined.taken, targetPct);
@@ -2183,7 +2340,7 @@ function renderStatsTab() {
       return `
         <section
           class="card stats-subject-card"
-          style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+          style="--stripe-color: ${stripeVar};"
         >
           <div class="stats-subject-top">
             <h2 class="stats-subject-name">${escapeHtml(titleLabel)}</h2>
@@ -2496,6 +2653,7 @@ function wireSaveDialogEvents() {
         editorDirty = false;
         closeEditorSlotForm();
       }
+      animateScreenTransition();
       renderScreen();
     });
   }
@@ -2529,10 +2687,10 @@ function renderImportResults(containerEl, confirmBtn, parsed) {
   if (warnings.length > 0) {
     warningsHtml = `
       <div style="margin-top: 12px;">
-        <p style="margin: 0 0 6px; font-weight: 600; color: #B45309;">
+        <p class="import-warning-heading">
           Warnings (${warnings.length}):
         </p>
-        <ul style="margin: 0; padding-left: 18px; color: #B45309; font-size: 14px;">
+        <ul class="import-warning-list">
           ${warnings
             .map(
               (w) =>
@@ -2639,6 +2797,7 @@ function renderImportScreen() {
   backBtn.addEventListener("click", () => {
     editorSaveDialog = null;
     showImport = false;
+    animateScreenTransition();
     renderScreen();
   });
 
@@ -2813,10 +2972,11 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
 
 function renderTimetableEditorScreen() {
   const sortedDraft = sortTimetableSlots(editorDraftSlots);
-  const draftColorMap = getSubjectColorMap({
+  const rawDraftColorMap = getSubjectColorMap({
     timetableVersions: [{ effectiveFrom: "0000-01-01", slots: sortedDraft }]
   });
-  const subjectSuggestions = Array.from(draftColorMap.keys());
+  const draftColorMap = buildThemeSubjectMap(rawDraftColorMap);
+  const subjectSuggestions = Array.from(rawDraftColorMap.keys());
 
   const visibleSlots =
     editorDayFilter === "ALL"
@@ -2899,15 +3059,12 @@ function renderTimetableEditorScreen() {
               `;
             }
 
-            const colors = draftColorMap.get(slot.subject) || {
-              stripe: "#4B3FD8",
-              tint: "#FFFFFF"
-            };
+            const stripeVar = draftColorMap.get(slot.subject) || "var(--accent)";
 
             return `
               <section
                 class="card class-card tt-editor-card"
-                style="--stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+                style="--stripe-color: ${stripeVar};"
               >
                 <div class="tt-editor-row">
                   <div class="tt-editor-info">
@@ -3006,6 +3163,7 @@ function renderTimetableEditorScreen() {
     closeEditorSlotForm();
     showEditor = false;
     editorDirty = false;
+    animateScreenTransition();
     renderScreen();
   });
 
@@ -3329,10 +3487,7 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
             `;
           }
 
-          const colors = colorMap.get(slot.subject) || {
-            stripe: "#4B3FD8",
-            tint: "#FFFFFF"
-          };
+          const stripeVar = colorMap.get(slot.subject) || "var(--accent)";
           const statusLabel = describeWeekAttendanceLabel(cell.attendance);
           const changedLabel = slot.substituted ? ", changed" : "";
 
@@ -3343,7 +3498,7 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
               data-date="${escapeHtml(col.dateStr)}"
               style="grid-column: ${gridCol}; grid-row: ${cell.startRow} / ${
                 cell.endRow
-              }; --stripe-color: ${colors.stripe}; --card-tint: ${colors.tint};"
+              }; --stripe-color: ${stripeVar};"
               aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} ${escapeHtml(
                 slot.subject
               )} ${escapeHtml(slot.type)}${changedLabel}, ${escapeHtml(statusLabel)}, open in Today"
@@ -3392,7 +3547,7 @@ function renderTimetableTab() {
   const versions = Array.isArray(state.timetableVersions) ? state.timetableVersions : [];
   const latest = getLatestTimetableVersion(state);
   const slotCount = latest && Array.isArray(latest.slots) ? latest.slots.length : 0;
-  const colorMap = getSubjectColorMap(state);
+  const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
 
   const summaryHtml = latest
     ? `<p class="muted" style="margin: 0 0 12px; font-size: 14px;">
@@ -3681,12 +3836,14 @@ function renderTimetableTab() {
       todayHolidayLabelDraft = "";
       selectedDate = dateStr;
       activeTab = "today";
+      animateScreenTransition();
       renderScreen();
     });
   }
 
   document.getElementById("open-editor-btn").addEventListener("click", () => {
     openTimetableEditor();
+    animateScreenTransition();
     renderScreen();
   });
 
@@ -3694,6 +3851,7 @@ function renderTimetableTab() {
     showEditor = false;
     editorSaveDialog = null;
     showImport = true;
+    animateScreenTransition();
     renderScreen();
   });
 
@@ -3882,6 +4040,7 @@ function renderTimetableTab() {
 }
 
 function renderSettingsTab() {
+  const themeChoice = getThemeChoice();
   const targetPct = getTargetPct();
   if (settingsTargetDraft === null) {
     settingsTargetDraft = String(targetPct);
@@ -3935,6 +4094,30 @@ function renderSettingsTab() {
       <p class="eyebrow">${TABS.settings.eyebrow}</p>
       <h1 class="screen-title">${TABS.settings.title}</h1>
     </header>
+
+    <section class="card">
+      <h2 class="card-title">Theme</h2>
+      <div class="theme-switch-row" role="group" aria-label="Theme">
+        <button
+          type="button"
+          class="seg-btn theme-choice-btn"
+          data-theme-choice="light"
+          aria-pressed="${themeChoice === "light" ? "true" : "false"}"
+        >Light</button>
+        <button
+          type="button"
+          class="seg-btn theme-choice-btn"
+          data-theme-choice="dark"
+          aria-pressed="${themeChoice === "dark" ? "true" : "false"}"
+        >Dark</button>
+        <button
+          type="button"
+          class="seg-btn theme-choice-btn"
+          data-theme-choice="auto"
+          aria-pressed="${themeChoice === "auto" ? "true" : "false"}"
+        >Auto</button>
+      </div>
+    </section>
 
     <section class="card">
       <h2 class="card-title">Attendance goals &amp; semester</h2>
@@ -4130,32 +4313,50 @@ function renderSettingsTab() {
       <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
         Erase all saved timetables, attendance stamps, holidays, and settings from this device.
       </p>
-      ${
-        !showResetConfirm
-          ? `
-            <button id="open-reset-btn" type="button" class="pill-btn btn-sm btn-danger-outline">
-              Reset all data
-            </button>
-          `
-          : `
-            <div class="danger-confirm-box">
-              <p class="danger-confirm-text">
-                Are you sure? Everything will be permanently erased and the setup wizard will open.
-              </p>
-              <div class="btn-row">
-                <button id="confirm-reset-btn" type="button" class="pill-btn btn-sm btn-danger-fill">
-                  Yes, reset everything
-                </button>
-                <button id="cancel-reset-btn" type="button" class="pill-btn btn-sm">
-                  Cancel
-                </button>
-              </div>
+      <button
+        id="open-reset-btn"
+        type="button"
+        class="pill-btn btn-sm btn-danger-outline"
+        ${showResetConfirm ? "hidden" : ""}
+      >
+        Reset all data
+      </button>
+      <div
+        id="danger-confirm-collapsible"
+        class="collapsible ${showResetConfirm ? "is-open" : ""}"
+      >
+        <div class="collapsible-inner">
+          <div class="danger-confirm-box">
+            <p class="danger-confirm-text">
+              Are you sure? Everything will be permanently erased and the setup wizard will open.
+            </p>
+            <div class="btn-row">
+              <button id="confirm-reset-btn" type="button" class="pill-btn btn-sm btn-danger-fill">
+                Yes, reset everything
+              </button>
+              <button id="cancel-reset-btn" type="button" class="pill-btn btn-sm">
+                Cancel
+              </button>
             </div>
-          `
-      }
+          </div>
+        </div>
+      </div>
     </section>
   `;
   wireBackupReminderBanner();
+
+  for (const btn of screenEl.querySelectorAll(".theme-choice-btn")) {
+    btn.addEventListener("click", () => {
+      const nextChoice = btn.dataset.themeChoice;
+      setThemeChoice(nextChoice);
+      for (const other of screenEl.querySelectorAll(".theme-choice-btn")) {
+        other.setAttribute(
+          "aria-pressed",
+          other.dataset.themeChoice === nextChoice ? "true" : "false"
+        );
+      }
+    });
+  }
 
   const targetInput = document.getElementById("settings-target-input");
   targetInput.addEventListener("input", (e) => {
@@ -4303,6 +4504,7 @@ function renderSettingsTab() {
   if (confirmBackupBtn && pendingBackup) {
     confirmBackupBtn.addEventListener("click", () => {
       state = restoreBackupState(pendingBackup.state);
+      syncThemeFromState();
       resetTransientUiState();
       backupStatusMsg = "Backup restored. All data updated.";
       selectedDate = todayDateStr();
@@ -4344,18 +4546,21 @@ function renderSettingsTab() {
   });
 
   const openResetBtn = document.getElementById("open-reset-btn");
-  if (openResetBtn) {
+  const resetCollapsible = document.getElementById("danger-confirm-collapsible");
+  if (openResetBtn && resetCollapsible) {
     openResetBtn.addEventListener("click", () => {
       showResetConfirm = true;
-      renderScreen();
+      openResetBtn.hidden = true;
+      resetCollapsible.classList.add("is-open");
     });
   }
 
   const cancelResetBtn = document.getElementById("cancel-reset-btn");
-  if (cancelResetBtn) {
+  if (cancelResetBtn && resetCollapsible && openResetBtn) {
     cancelResetBtn.addEventListener("click", () => {
       showResetConfirm = false;
-      renderScreen();
+      resetCollapsible.classList.remove("is-open");
+      openResetBtn.hidden = false;
     });
   }
 
@@ -4363,6 +4568,7 @@ function renderSettingsTab() {
   if (confirmResetBtn) {
     confirmResetBtn.addEventListener("click", () => {
       state = resetAllData();
+      setThemeChoice("auto");
       resetTransientUiState();
       setupStep = 1;
       setupTimetableText = "";
@@ -4376,6 +4582,7 @@ function renderSettingsTab() {
       activeTab = "today";
       selectedDate = todayDateStr();
       timetableWeekStart = getMondayOfWeek(selectedDate);
+      animateScreenTransition();
       renderScreen();
     });
   }
@@ -4436,11 +4643,13 @@ for (const btn of tabButtons) {
     showResetConfirm = false;
     settingsStatusMsg = "";
     backupStatusMsg = "";
+    animateScreenTransition();
     renderScreen();
   });
 }
 
-// Persist initial defaults if storage is empty so "attendance-v1" is ready.
+// Apply saved theme and persist initial defaults if storage is empty.
+applyTheme(getThemeChoice());
 save(state);
 renderScreen();
 
