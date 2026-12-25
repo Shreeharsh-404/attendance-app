@@ -157,18 +157,24 @@ export function createBackupObject(state) {
 
 export function parseBackupJson(jsonText) {
   if (!jsonText || !String(jsonText).trim()) {
-    return { valid: false, error: "The selected file is empty." };
+    return { valid: false, error: "This file is empty. Pick a backup .json file." };
   }
 
   let parsed;
   try {
     parsed = JSON.parse(String(jsonText));
   } catch (err) {
-    return { valid: false, error: "This file is not valid JSON." };
+    return {
+      valid: false,
+      error: "Could not read this file. Pick a backup .json file."
+    };
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { valid: false, error: "Backup file format is not recognized." };
+    return {
+      valid: false,
+      error: "Not a valid backup file. Pick a backup .json file."
+    };
   }
 
   let candidateState = null;
@@ -185,7 +191,7 @@ export function parseBackupJson(jsonText) {
   } else {
     return {
       valid: false,
-      error: "This JSON file does not look like an Attendance Tracker backup."
+      error: "Not an Attendance Tracker backup. Pick a backup .json file."
     };
   }
 
@@ -199,7 +205,7 @@ export function parseBackupJson(jsonText) {
   ) {
     return {
       valid: false,
-      error: "This backup contains no timetable or attendance data."
+      error: "This backup has no saved data."
     };
   }
 

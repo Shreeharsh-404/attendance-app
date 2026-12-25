@@ -128,14 +128,14 @@ const TABS = {
   timetable: {
     eyebrow: "Weekly Grid",
     title: "Timetable",
-    cardTitle: "Manage timetable"
+    cardTitle: "Your timetable"
   },
   stats: {
     eyebrow: "Overview",
     title: "Stats"
   },
   settings: {
-    eyebrow: "Preferences",
+    eyebrow: "App",
     title: "Settings"
   }
 };
@@ -446,10 +446,10 @@ function confirmHolidayOverExistingMarks(from, to) {
 
   const msg =
     markedDates.length === 1
-      ? `Attendance is already marked on ${markedDates[0]}. Mark it as a holiday anyway? Existing marks will be kept but ignored while it is a holiday.`
-      : `Attendance is already marked on ${markedDates.length} days (${markedDates[0]} to ${
+      ? `You already marked attendance on ${markedDates[0]}. Make it a holiday anyway?`
+      : `You already marked attendance on ${markedDates.length} days (${markedDates[0]} to ${
           markedDates[markedDates.length - 1]
-        }). Add this holiday anyway? Existing marks will be kept but ignored while these dates are holidays.`;
+        }). Add this holiday anyway?`;
 
   return window.confirm(msg);
 }
@@ -518,7 +518,7 @@ function exportBackupFile() {
   state.lastExportDate = today;
   save(state);
   reminderDismissedSession = true;
-  backupStatusMsg = `Backup downloaded (${filename}).`;
+  backupStatusMsg = `Backup saved (${filename}).`;
 }
 
 function getBackupReminderInfo() {
@@ -533,8 +533,8 @@ function getBackupReminderInfo() {
   if (days < 14) return null;
 
   const text = state.lastExportDate
-    ? `It has been ${days} days since your last backup. Export a copy to keep your attendance safe.`
-    : `You have not exported a backup yet (${days} days since setup). Export a copy to keep your data safe.`;
+    ? `No backup for ${days} days. Save a copy to keep your data safe.`
+    : `No backup saved yet (${days} days). Save a copy to keep your data safe.`;
 
   return { days, text };
 }
@@ -546,15 +546,15 @@ function renderBackupReminderBannerHtml() {
   return `
     <section class="card reminder-card" role="region" aria-label="Backup reminder">
       <div class="reminder-body">
-        <p class="reminder-title">Time for a quick backup</p>
+        <p class="reminder-title">Save a backup</p>
         <p class="reminder-text">${escapeHtml(info.text)}</p>
       </div>
       <div class="btn-row" style="margin-top: 10px;">
         <button id="reminder-export-btn" type="button" class="pill-btn pill-btn--accent btn-sm">
-          Export backup
+          Save backup
         </button>
         <button id="reminder-later-btn" type="button" class="pill-btn btn-sm">
-          Remind later
+          Later
         </button>
       </div>
     </section>
@@ -591,33 +591,31 @@ function renderBackupSummaryBoxHtml(summary, confirmBtnId, cancelBtnId) {
 
   return `
     <div class="backup-summary-box">
-      <p class="backup-summary-heading">Backup summary</p>
+      <p class="backup-summary-heading">In this backup</p>
       <dl class="backup-summary-grid num">
-        <dt>Exported</dt>
+        <dt>Saved on</dt>
         <dd>${escapeHtml(summary.exportedAt ? formatDateReadable(summary.exportedAt) : "Unknown")}</dd>
-        <dt>Records</dt>
-        <dd>${summary.recordCount} class entries (${summary.markedUnitCount} units)</dd>
-        <dt>Record dates</dt>
+        <dt>Marks</dt>
+        <dd>${summary.recordCount} classes (${summary.markedUnitCount} units)</dd>
+        <dt>Dates</dt>
         <dd>${escapeHtml(recordsRange)}</dd>
         <dt>Timetable</dt>
-        <dd>${summary.slotCount} slots (${summary.versionCount} version${
-          summary.versionCount === 1 ? "" : "s"
-        })</dd>
-        <dt>Semester start</dt>
+        <dd>${summary.slotCount} slots (${summary.versionCount} saved)</dd>
+        <dt>Starts</dt>
         <dd>${escapeHtml(summary.semesterStart ? formatDateReadable(summary.semesterStart) : "Not set")}</dd>
         <dt>Target</dt>
         <dd>${summary.target}%</dd>
-        <dt>Overrides</dt>
-        <dd>${summary.holidayCount} holidays · ${summary.workingDayCount} working days · ${
+        <dt>Changes</dt>
+        <dd>${summary.holidayCount} holidays · ${summary.workingDayCount} extra days · ${
           summary.substitutionCount
-        } changes</dd>
+        } swaps</dd>
       </dl>
       <p class="backup-replace-note">
-        Restoring this backup will replace all current data on this device.
+        This will replace all data on this device.
       </p>
       <div class="btn-row">
         <button id="${confirmBtnId}" type="button" class="pill-btn pill-btn--accent btn-sm">
-          Confirm &amp; replace data
+          Restore backup
         </button>
         <button id="${cancelBtnId}" type="button" class="pill-btn btn-sm">
           Cancel
@@ -797,8 +795,8 @@ function applyWholeDayStatus(dateStr, classSlots, targetStatus) {
 
   renderScreen();
   const msg = nextVal
-    ? `Marked whole day as ${STATUS_NAMES[nextVal]}`
-    : "Cleared whole day attendance";
+    ? `Whole day: ${STATUS_NAMES[nextVal]}`
+    : "Whole day cleared";
   showUndoSnackbar(msg, snapshots);
 }
 
@@ -827,7 +825,7 @@ function renderSubstitutionEditor(slot, subjectChoices) {
   const chipsHtml =
     subjectChoices.length > 0
       ? `
-        <div class="sub-chip-row" role="group" aria-label="Existing subjects">
+        <div class="sub-chip-row" role="group" aria-label="Subjects">
           ${subjectChoices
             .map((subj) => {
               const pressed = subj === cleanDraft;
@@ -848,7 +846,7 @@ function renderSubstitutionEditor(slot, subjectChoices) {
   return `
     <div class="sub-editor">
       <p class="field-label" style="margin-bottom: 6px;">
-        Change ${escapeHtml(slot.start)}–${escapeHtml(slot.end)} for this date only
+        Change ${escapeHtml(slot.start)}–${escapeHtml(slot.end)} (this date only)
       </p>
       ${chipsHtml}
       <div class="field-group">
@@ -858,7 +856,7 @@ function renderSubstitutionEditor(slot, subjectChoices) {
           type="text"
           class="text-input"
           value="${escapeHtml(subDraftSubject)}"
-          placeholder="Pick above or type a subject"
+          placeholder="Pick or type subject"
         >
       </div>
       <div class="form-grid-2 field-group">
@@ -888,7 +886,7 @@ function renderSubstitutionEditor(slot, subjectChoices) {
           type="button"
           class="pill-btn pill-btn--accent btn-sm"
           data-slot-id="${escapeHtml(slot.id)}"
-        >Save change</button>
+        >Save</button>
         <button id="cancel-sub-btn" type="button" class="pill-btn btn-sm">Cancel</button>
       </div>
     </div>
@@ -924,16 +922,16 @@ function renderSetupWizard() {
   if (setupStep === 1) {
     stepCardHtml = `
       <section class="card">
-        <h2 class="card-title">1. Paste your timetable</h2>
+        <h2 class="card-title">1. Add timetable</h2>
         <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Copy the AI prompt for any image or PDF, or load a sample timetable to try the app right away.
+          Use the AI prompt on a photo or PDF, or try the sample.
         </p>
         <div class="btn-row" style="margin-bottom: 10px;">
           <button id="setup-copy-prompt-btn" type="button" class="pill-btn btn-sm">
             Copy AI prompt
           </button>
           <button id="setup-sample-btn" type="button" class="pill-btn btn-sm">
-            Load sample timetable
+            Try sample
           </button>
         </div>
         ${
@@ -944,7 +942,7 @@ function renderSetupWizard() {
             : ""
         }
         <div class="field-group">
-          <label class="field-label" for="setup-tt-input">Format X timetable</label>
+          <label class="field-label" for="setup-tt-input">Timetable text</label>
           <textarea
             id="setup-tt-input"
             rows="7"
@@ -960,17 +958,17 @@ function renderSetupWizard() {
             class="pill-btn pill-btn--accent"
             style="width: 100%;"
             disabled
-          >Next: Semester start date</button>
+          >Next</button>
         </div>
       </section>
 
       <section class="card">
-        <h2 class="card-title">Already have a backup?</h2>
+        <h2 class="card-title">Have a backup?</h2>
         <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Restore a saved JSON backup file instead of starting from scratch.
+          Load a saved backup file instead.
         </p>
         <label class="pill-btn btn-sm file-pill-label" for="setup-backup-input">
-          Choose backup file
+          Choose file
         </label>
         <input
           id="setup-backup-input"
@@ -997,9 +995,9 @@ function renderSetupWizard() {
   } else if (setupStep === 2) {
     stepCardHtml = `
       <section class="card">
-        <h2 class="card-title">2. Semester start date</h2>
+        <h2 class="card-title">2. First day</h2>
         <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Stats and auto-present only count classes from this date onward.
+          Classes count from this day on.
         </p>
         <div class="field-group">
           <label class="field-label" for="setup-sem-start">Start date</label>
@@ -1014,7 +1012,7 @@ function renderSetupWizard() {
         <div class="wizard-actions-split">
           <button id="setup-back-2-btn" type="button" class="pill-btn">Back</button>
           <button id="setup-next-2-btn" type="button" class="pill-btn pill-btn--accent">
-            Next: Last day
+            Next
           </button>
         </div>
       </section>
@@ -1022,12 +1020,12 @@ function renderSetupWizard() {
   } else if (setupStep === 3) {
     stepCardHtml = `
       <section class="card">
-        <h2 class="card-title">3. Last teaching day (optional)</h2>
+        <h2 class="card-title">3. Last day (optional)</h2>
         <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Used for semester-end projections. You can skip this now and add it later in Stats or Settings.
+          Used for end-of-term estimates. You can add it later.
         </p>
         <div class="field-group">
-          <label class="field-label" for="setup-last-day">Last teaching day</label>
+          <label class="field-label" for="setup-last-day">Last day</label>
           <input
             id="setup-last-day"
             type="date"
@@ -1039,7 +1037,7 @@ function renderSetupWizard() {
         <div class="wizard-actions-split">
           <button id="setup-back-3-btn" type="button" class="pill-btn">Back</button>
           <button id="setup-next-3-btn" type="button" class="pill-btn pill-btn--accent">
-            ${setupLastTeachingDay ? "Next: Target %" : "Skip for now"}
+            ${setupLastTeachingDay ? "Next" : "Skip"}
           </button>
         </div>
       </section>
@@ -1048,12 +1046,12 @@ function renderSetupWizard() {
     const parsedPreview = parseTimetable(setupTimetableText);
     stepCardHtml = `
       <section class="card">
-        <h2 class="card-title">4. Target attendance percentage</h2>
+        <h2 class="card-title">4. Target %</h2>
         <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Set the minimum percentage you want to maintain (usually 75%).
+          Lowest attendance % you want to stay above.
         </p>
         <div class="field-group">
-          <label class="field-label" for="setup-target-input">Target percentage (%)</label>
+          <label class="field-label" for="setup-target-input">Target %</label>
           <input
             id="setup-target-input"
             type="number"
@@ -1066,10 +1064,10 @@ function renderSetupWizard() {
         </div>
         <div class="setup-summary-box num">
           <p><strong>Timetable:</strong> ${parsedPreview.slots.length} slots</p>
-          <p><strong>Semester start:</strong> ${escapeHtml(
+          <p><strong>Start date:</strong> ${escapeHtml(
             formatDateReadable(setupSemesterStart)
           )}</p>
-          <p><strong>Last teaching day:</strong> ${escapeHtml(
+          <p><strong>Last day:</strong> ${escapeHtml(
             setupLastTeachingDay ? formatDateReadable(setupLastTeachingDay) : "Not set"
           )}</p>
         </div>
@@ -1077,7 +1075,7 @@ function renderSetupWizard() {
         <div class="wizard-actions-split">
           <button id="setup-back-4-btn" type="button" class="pill-btn">Back</button>
           <button id="setup-finish-btn" type="button" class="pill-btn pill-btn--accent">
-            Done &amp; open Today
+            Finish
           </button>
         </div>
       </section>
@@ -1087,7 +1085,7 @@ function renderSetupWizard() {
   screenEl.innerHTML = `
     <header class="screen-header">
       <p class="eyebrow">Welcome</p>
-      <h1 class="screen-title">Set up your semester</h1>
+      <h1 class="screen-title">Quick setup</h1>
     </header>
     ${progressHtml}
     ${stepCardHtml}
@@ -1114,17 +1112,17 @@ function renderSetupWizard() {
         } else {
           copyTextFallback(AI_PROMPT);
         }
-        setupCopyStatus = "AI prompt copied. Paste it into any AI with your timetable.";
+        setupCopyStatus = "Prompt copied. Paste it in any AI with your timetable.";
       } catch {
         copyTextFallback(AI_PROMPT);
-        setupCopyStatus = "AI prompt copied.";
+        setupCopyStatus = "Prompt copied.";
       }
       renderScreen();
     });
 
     document.getElementById("setup-sample-btn").addEventListener("click", () => {
       setupTimetableText = SAMPLE_TIMETABLE_TEXT;
-      setupCopyStatus = "Loaded sample 5-day college timetable.";
+      setupCopyStatus = "Sample timetable loaded.";
       renderScreen();
     });
 
@@ -1152,7 +1150,7 @@ function renderSetupWizard() {
         }
       } catch {
         setupPendingBackup = null;
-        setupBackupError = "Could not read the selected file.";
+        setupBackupError = "Could not read file. Pick another .json file.";
       }
       renderScreen();
     });
@@ -1200,7 +1198,7 @@ function renderSetupWizard() {
 
     document.getElementById("setup-next-2-btn").addEventListener("click", () => {
       if (!setupSemesterStart || !parseDateLocal(setupSemesterStart)) {
-        setupError = "Please pick a valid semester start date.";
+        setupError = "Pick a valid start date.";
         renderScreen();
         return;
       }
@@ -1219,7 +1217,7 @@ function renderSetupWizard() {
       setupError = "";
       const nextBtn = document.getElementById("setup-next-3-btn");
       if (nextBtn) {
-        nextBtn.textContent = setupLastTeachingDay ? "Next: Target %" : "Skip for now";
+        nextBtn.textContent = setupLastTeachingDay ? "Next" : "Skip";
       }
     });
 
@@ -1233,12 +1231,12 @@ function renderSetupWizard() {
     document.getElementById("setup-next-3-btn").addEventListener("click", () => {
       if (setupLastTeachingDay) {
         if (!parseDateLocal(setupLastTeachingDay)) {
-          setupError = "Please pick a valid date or leave it blank.";
+          setupError = "Pick a valid date or leave it empty.";
           renderScreen();
           return;
         }
         if (setupLastTeachingDay < setupSemesterStart) {
-          setupError = "Last teaching day cannot be earlier than semester start.";
+          setupError = "Last day must be after the start date.";
           renderScreen();
           return;
         }
@@ -1267,20 +1265,20 @@ function renderSetupWizard() {
   document.getElementById("setup-finish-btn").addEventListener("click", () => {
     const trimmed = String(setupTargetDraft || "").trim();
     if (!/^\d+$/.test(trimmed)) {
-      setupError = "Target percentage must be a whole number between 1 and 100.";
+      setupError = "Enter a whole number from 1 to 100.";
       renderScreen();
       return;
     }
     const targetVal = Number(trimmed);
     if (targetVal < 1 || targetVal > 100) {
-      setupError = "Target percentage must be between 1 and 100.";
+      setupError = "Enter a number from 1 to 100.";
       renderScreen();
       return;
     }
 
     const parsed = parseTimetable(setupTimetableText);
     if (parsed.errors.length > 0 || parsed.slots.length === 0) {
-      setupError = "Please go back to Step 1 and fix your timetable.";
+      setupError = "Go back to Step 1 and fix the timetable errors.";
       renderScreen();
       return;
     }
@@ -1351,7 +1349,7 @@ function renderTodayTab() {
           showMarkHolidayForm ? "hidden" : ""
         }>
           <button id="open-mark-holiday-btn" type="button" class="text-link-btn">
-            Mark this day as holiday
+            Mark as holiday
           </button>
         </div>
       `;
@@ -1396,9 +1394,9 @@ function renderTodayTab() {
         >
           <div class="collapsible-inner">
             <section class="card">
-              <h2 class="card-title">Mark ${escapeHtml(header.dateLabel)} as holiday</h2>
+              <h2 class="card-title">Mark as holiday</h2>
               <div class="field-group">
-                <label class="field-label" for="today-holiday-label">Label (optional)</label>
+                <label class="field-label" for="today-holiday-label">Name (optional)</label>
                 <input
                   id="today-holiday-label"
                   type="text"
@@ -1434,7 +1432,7 @@ function renderTodayTab() {
             <div class="today-working-picker">
               <div class="field-group">
                 <label class="field-label" for="today-working-follow-select">
-                  Follow which weekday's timetable?
+                  Use which day's classes?
                 </label>
                 <select id="today-working-follow-select" class="select-input">
                   ${WEEKDAY_OPTIONS.map(
@@ -1451,7 +1449,7 @@ function renderTodayTab() {
                   id="today-confirm-working-btn"
                   type="button"
                   class="pill-btn pill-btn--accent btn-sm"
-                >Confirm working day</button>
+                >Confirm</button>
                 <button id="today-cancel-working-btn" type="button" class="pill-btn btn-sm">
                   Cancel
                 </button>
@@ -1477,24 +1475,24 @@ function renderTodayTab() {
             type="button"
             class="pill-btn pill-btn--accent btn-sm"
             ${showWorkingDayPicker ? "hidden" : ""}
-          >Mark as working day</button>
+          >Make working day</button>
         `
         : `
           <button
             id="today-mark-working-btn"
             type="button"
             class="pill-btn pill-btn--accent btn-sm"
-          >Mark as working day</button>
+          >Make working day</button>
         `;
 
       bodyHtml = `
         <section class="card">
           <h2 class="card-title">${escapeHtml(schedule.label || "Holiday")}</h2>
-          <p class="muted">Extra holiday${escapeHtml(rangeNote)} — enjoy your day off.</p>
+          <p class="muted">Day off${escapeHtml(rangeNote)}.</p>
           <div class="btn-row" style="margin-top: 12px;">
             ${primaryActionHtml}
             <button id="manage-holidays-btn" type="button" class="text-link-btn">
-              Manage in Settings
+              Open Settings
             </button>
           </div>
           ${weekendPickerHtml}
@@ -1504,14 +1502,14 @@ function renderTodayTab() {
       bodyHtml = `
         <section class="card">
           <h2 class="card-title">Weekend</h2>
-          <p class="muted">No classes scheduled.</p>
+          <p class="muted">No classes today.</p>
           <div class="btn-row" style="margin-top: 12px;">
             <button
               id="today-open-working-picker-btn"
               type="button"
               class="pill-btn pill-btn--accent btn-sm"
               ${showWorkingDayPicker ? "hidden" : ""}
-            >Mark as working day</button>
+            >Make working day</button>
           </div>
           ${weekendPickerHtml}
         </section>
@@ -1521,21 +1519,21 @@ function renderTodayTab() {
     if (schedule.label === "before-start") {
       bodyHtml = `
         <section class="card">
-          <p class="muted">Your timetable starts after this date.</p>
+          <p class="muted">Timetable starts later.</p>
         </section>
       `;
     } else {
       bodyHtml = `
         <section class="card">
-          <p class="muted" style="margin-bottom: 12px;">No timetable yet — add one to start stamping attendance.</p>
-          <button id="go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Go to Timetable</button>
+          <p class="muted" style="margin-bottom: 12px;">No timetable yet. Add one to start.</p>
+          <button id="go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Add timetable</button>
         </section>
       `;
     }
   } else if (schedule.slots.length === 0) {
     bodyHtml = `
       <section class="card">
-        <p class="muted">No classes scheduled for this day.</p>
+        <p class="muted">No classes today.</p>
       </section>
     `;
   } else {
@@ -1555,7 +1553,7 @@ function renderTodayTab() {
       wholeDayHtml = `
         <section class="card whole-day-card">
           <div class="whole-day-row">
-            <span class="whole-day-label">Mark whole day</span>
+            <span class="whole-day-label">Whole day</span>
             <div class="stamp-row">
               ${STATUS_LIST.map((code) => {
                 const isSelected = wholeDayUniform === code;
@@ -1568,7 +1566,7 @@ function renderTodayTab() {
                     class="stamp whole-day-stamp ${isSelected ? "is-selected" : ""} ${animClass}"
                     data-status="${code}"
                     aria-pressed="${isSelected ? "true" : "false"}"
-                    aria-label="Mark whole day ${STATUS_NAMES[code]}"
+                    aria-label="Whole day ${STATUS_NAMES[code]}"
                   >${code}</button>
                 `;
               }).join("")}
@@ -1583,8 +1581,8 @@ function renderTodayTab() {
                     type="text"
                     class="note-input"
                     value="${escapeHtml(wholeDayNoteVal)}"
-                    placeholder="Note for all classes (optional)"
-                    aria-label="Note for all classes"
+                    placeholder="Add note for today"
+                    aria-label="Note for today"
                   >
                 </div>
               `
@@ -1612,14 +1610,14 @@ function renderTodayTab() {
               <div class="free-card-row">
                 <div class="class-meta">
                   <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
-                  <span>Free period</span>
+                  <span>Free</span>
                 </div>
                 <button
                   type="button"
                   class="text-link-btn change-class-btn"
                   data-sub-key="${escapeHtml(key)}"
                   data-slot-id="${escapeHtml(slot.id)}"
-                >Change this class</button>
+                >Change</button>
               </div>
               ${subCollapsibleHtml}
             </section>
@@ -1649,7 +1647,7 @@ function renderTodayTab() {
                 class="split-btn"
                 data-split-key="${escapeHtml(key)}"
                 aria-pressed="${isSplit ? "true" : "false"}"
-                ${mixed ? 'disabled title="Units have different statuses"' : ""}
+                ${mixed ? 'disabled title="Hours have different marks"' : ""}
               >${isSplit ? "Combined" : "Split"}</button>
             `
             : "";
@@ -1700,7 +1698,7 @@ function renderTodayTab() {
                 class="note-input class-note-input"
                 data-slot-id="${escapeHtml(slot.id)}"
                 value="${escapeHtml(noteText)}"
-                placeholder="Add note (optional)"
+                placeholder="Add note"
                 aria-label="Note for ${escapeHtml(slot.subject)}"
               >
             </div>
@@ -1713,7 +1711,7 @@ function renderTodayTab() {
               type="button"
               class="note-toggle-btn"
               data-open-note-key="${escapeHtml(key)}"
-            >+ Add note</button>
+            >+ Note</button>
           `
           : "";
 
@@ -1744,13 +1742,13 @@ function renderTodayTab() {
             <h2 class="class-subject">${escapeHtml(slot.subject)}</h2>
             ${
               slot.substituted
-                ? `<p class="sub-origin-note">Originally: ${escapeHtml(slot.originalSubject)}</p>`
+                ? `<p class="sub-origin-note">Was: ${escapeHtml(slot.originalSubject)}</p>`
                 : ""
             }
             ${stampsHtml}
             ${
               uniformAuto && !isSplit
-                ? `<p class="auto-hint">Present (auto) — tap any stamp to override</p>`
+                ? `<p class="auto-hint">Auto Present — tap to change</p>`
                 : ""
             }
             ${noteInputHtml}
@@ -1761,7 +1759,7 @@ function renderTodayTab() {
                 class="text-link-btn change-class-btn"
                 data-sub-key="${escapeHtml(key)}"
                 data-slot-id="${escapeHtml(slot.id)}"
-              >Change this class</button>
+              >Change</button>
               ${revertBtnHtml}
             </div>
             ${subCollapsibleHtml}
@@ -1851,7 +1849,7 @@ function renderTodayTab() {
     });
   }
 
-  // Wire "Mark this day as holiday" flow with smooth open/close
+  // Wire "Mark as holiday" flow with smooth open/close
   const openMarkHolidayBtn = document.getElementById("open-mark-holiday-btn");
   const holidayCollapsible = document.getElementById("today-holiday-collapsible");
   const holidayTriggerRow = document.getElementById("mark-holiday-trigger-row");
@@ -1906,7 +1904,7 @@ function renderTodayTab() {
     });
   }
 
-  // Wire "Mark as working day" on weekday extra holiday (splits range if needed)
+  // Wire "Make working day" on weekday extra holiday (splits range if needed)
   const markWorkingWeekdayBtn = document.getElementById("today-mark-working-btn");
   if (markWorkingWeekdayBtn) {
     markWorkingWeekdayBtn.addEventListener("click", () => {
@@ -1923,7 +1921,7 @@ function renderTodayTab() {
     });
   }
 
-  // Wire "Mark as working day" weekend picker
+  // Wire "Make working day" weekend picker
   const openWorkingPickerBtn = document.getElementById("today-open-working-picker-btn");
   const workingCollapsible = document.getElementById("today-working-collapsible");
   if (openWorkingPickerBtn && workingCollapsible) {
@@ -2050,7 +2048,7 @@ function renderTodayTab() {
     });
   }
 
-  // Wire "+ Add note" buttons
+  // Wire "+ Note" buttons
   for (const btn of screenEl.querySelectorAll(".note-toggle-btn")) {
     btn.addEventListener("click", () => {
       const key = btn.dataset.openNoteKey;
@@ -2091,7 +2089,7 @@ function renderTodayTab() {
     }
   }
 
-  // Wire "Change this class" triggers
+  // Wire "Change" triggers
   for (const btn of screenEl.querySelectorAll(".change-class-btn")) {
     btn.addEventListener("click", () => {
       const key = btn.dataset.subKey;
@@ -2200,14 +2198,14 @@ function renderTodayTab() {
 
       const cleanSubject = subDraftSubject.trim();
       if (!cleanSubject) {
-        subFormError = "Please pick or type a subject name.";
+        subFormError = "Pick or type a subject name.";
         renderScreen();
         return;
       }
 
       const unitsNum = Number(subDraftUnits);
       if (!Number.isInteger(unitsNum) || unitsNum < 1 || unitsNum > 6) {
-        subFormError = "Units must be a whole number from 1 to 6.";
+        subFormError = "Enter a whole number from 1 to 6.";
         renderScreen();
         return;
       }
@@ -2274,7 +2272,7 @@ function buildProjectionResultHtml(targetPct) {
       return `
         <div class="proj-result-box">
           <p class="muted" style="font-size: 14px;">
-            Pick your last teaching day above to count remaining classes.
+            Pick a last day above to calculate.
           </p>
         </div>
       `;
@@ -2283,7 +2281,7 @@ function buildProjectionResultHtml(targetPct) {
     if (!parseDateLocal(projDateDraft)) {
       return `
         <div class="proj-result-box">
-          <p class="form-error" style="margin: 0;">Please choose a valid date.</p>
+          <p class="form-error" style="margin: 0;">Pick a valid date.</p>
         </div>
       `;
     }
@@ -2291,17 +2289,17 @@ function buildProjectionResultHtml(targetPct) {
     const remaining = countRemainingUnits(state, projDateDraft, filter, today);
     const pastNote =
       projDateDraft < today
-        ? "Selected date is in the past — "
-        : `Remaining unmarked classes up to ${formatDateReadable(projDateDraft)}: `;
+        ? "Date is in the past — "
+        : `Classes left until ${formatDateReadable(projDateDraft)}: `;
 
     const res = projection(current.attended, current.taken, remaining, targetPct);
     const summaryLine = `
       <p class="proj-r-line num">
-        ${escapeHtml(pastNote)}<strong>R = ${res.remaining}</strong>
+        ${escapeHtml(pastNote)}<strong>${res.remaining}</strong>
       </p>
     `;
 
-    return renderProjectionOutcomeHtml(current, res, summaryLine);
+    return renderProjectionOutcomeHtml(current, res, summaryLine, targetPct);
   }
 
   const trimmedN = String(projManualNDraft || "").trim();
@@ -2309,7 +2307,7 @@ function buildProjectionResultHtml(targetPct) {
     return `
       <div class="proj-result-box">
         <p class="muted" style="font-size: 14px;">
-          Type how many classes remain to calculate your projection.
+          Enter how many classes are left.
         </p>
       </div>
     `;
@@ -2318,7 +2316,7 @@ function buildProjectionResultHtml(targetPct) {
   if (!/^\d+$/.test(trimmedN)) {
     return `
       <div class="proj-result-box">
-        <p class="form-error" style="margin: 0;">Enter a whole number of classes (0 or more).</p>
+        <p class="form-error" style="margin: 0;">Enter 0 or a whole number.</p>
       </div>
     `;
   }
@@ -2327,23 +2325,23 @@ function buildProjectionResultHtml(targetPct) {
   const res = projection(current.attended, current.taken, remaining, targetPct);
   const summaryLine = `
     <p class="proj-r-line num">
-      Current: <strong>${current.attended}/${current.taken}</strong> · Remaining: <strong>R = ${res.remaining}</strong>
+      Now: <strong>${current.attended}/${current.taken}</strong> · Left: <strong>${res.remaining}</strong>
     </p>
   `;
 
-  return renderProjectionOutcomeHtml(current, res, summaryLine);
+  return renderProjectionOutcomeHtml(current, res, summaryLine, targetPct);
 }
 
-function renderProjectionOutcomeHtml(current, res, summaryLine) {
+function renderProjectionOutcomeHtml(current, res, summaryLine, targetPct) {
   if (current.taken <= 0 && res.remaining <= 0) {
     return `
       <div class="proj-result-box">
         ${summaryLine}
         <p class="muted" style="font-size: 14px; margin-top: 6px;">
-          No taken or remaining classes to project yet.
+          No classes to calculate yet.
         </p>
         <p class="proj-assumption">
-          Assumes all remaining classes are held and counted (none cancelled or OD).
+          Assumes all future classes take place.
         </p>
       </div>
     `;
@@ -2354,19 +2352,19 @@ function renderProjectionOutcomeHtml(current, res, summaryLine) {
 
   if (!res.reachable) {
     headlineHtml = `
-      <p class="proj-headline is-risk">Target not reachable</p>
+      <p class="proj-headline is-risk">Can't reach ${targetPct}%</p>
       <p class="proj-detail num">
-        Best possible final percentage: <strong>${escapeHtml(res.bestPct)}</strong>
+        Highest possible: <strong>${escapeHtml(res.bestPct)}</strong>
         (${current.attended + res.remaining}/${current.taken + res.remaining})
       </p>
     `;
   } else {
     headlineHtml = `
       <p class="proj-headline is-safe num">
-        You can miss up to <strong>${res.canMiss}</strong> of the <strong>${res.remaining}</strong> remaining ${unitWord}
+        You can miss <strong>${res.canMiss}</strong> of <strong>${res.remaining}</strong> ${unitWord} left
       </p>
       <p class="proj-detail num">
-        You must attend at least <strong>${res.mustAttend}</strong>
+        Attend at least <strong>${res.mustAttend}</strong>
       </p>
     `;
   }
@@ -2376,11 +2374,11 @@ function renderProjectionOutcomeHtml(current, res, summaryLine) {
       ${summaryLine}
       ${headlineHtml}
       <div class="proj-bounds num">
-        <span>If all attended: <strong>${escapeHtml(res.bestPct)}</strong></span>
-        <span>If all missed: <strong>${escapeHtml(res.worstPct)}</strong></span>
+        <span>Attend all: <strong>${escapeHtml(res.bestPct)}</strong></span>
+        <span>Miss all: <strong>${escapeHtml(res.worstPct)}</strong></span>
       </div>
       <p class="proj-assumption">
-        Assumes all remaining classes are held and counted (none cancelled or OD).
+        Assumes all future classes take place.
       </p>
     </div>
   `;
@@ -2388,7 +2386,7 @@ function renderProjectionOutcomeHtml(current, res, summaryLine) {
 
 function renderDetailStatusBadge(record) {
   if (record.status === "P") {
-    const label = record.auto ? "P · Present (auto)" : "P · Present";
+    const label = record.auto ? "P · Auto" : "P · Present";
     return `<span class="detail-status-badge is-p ${record.auto ? "is-auto" : ""}">${escapeHtml(
       label
     )}</span>`;
@@ -2402,7 +2400,7 @@ function renderDetailStatusBadge(record) {
   if (record.status === "C") {
     return `<span class="detail-status-badge is-c">C · Cancelled</span>`;
   }
-  return `<span class="detail-status-badge is-unmarked">— · Not marked</span>`;
+  return `<span class="detail-status-badge is-unmarked">— · Unmarked</span>`;
 }
 
 function renderSubjectDetailPage(subject, groups) {
@@ -2446,12 +2444,12 @@ function renderSubjectDetailPage(subject, groups) {
   });
 
   const emptyMessages = {
-    ALL: "No classes recorded for this subject yet.",
-    P: "No present classes recorded yet.",
-    A: "No absences recorded — keep it up!",
-    OD: "No OD classes recorded.",
-    C: "No cancelled classes recorded.",
-    UNMARKED: "All past classes are marked!"
+    ALL: "No classes yet.",
+    P: "No present classes yet.",
+    A: "No absences yet.",
+    OD: "No OD classes yet.",
+    C: "No cancelled classes yet.",
+    UNMARKED: "All past classes marked."
   };
 
   const headerCardHtml = `
@@ -2474,7 +2472,7 @@ function renderSubjectDetailPage(subject, groups) {
         </div>
       </div>
       <p class="stats-subject-meta num">
-        ${combined.attended} / ${combined.taken} units attended · OD: ${combined.od} · Cancelled: ${combined.cancelled}
+        ${combined.attended}/${combined.taken} attended · OD: ${combined.od} · Cancelled: ${combined.cancelled}
       </p>
       <p class="stats-advice num ${adviceTone}">${escapeHtml(advice.text)}</p>
       ${splitSummaryHtml}
@@ -2504,7 +2502,7 @@ function renderSubjectDetailPage(subject, groups) {
   if (visibleRecords.length === 0) {
     listHtml = `
       <section class="card">
-        <p class="muted">${escapeHtml(emptyMessages[detailFilter] || "No matching records.")}</p>
+        <p class="muted">${escapeHtml(emptyMessages[detailFilter] || "No classes match.")}</p>
       </section>
     `;
   } else {
@@ -2609,8 +2607,8 @@ function renderStatsTab() {
       ${renderBackupReminderBannerHtml()}
       ${headerHtml}
       <section class="card">
-        <p class="muted" style="margin-bottom: 12px;">No timetable yet — add one to see your attendance stats.</p>
-        <button id="stats-go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Go to Timetable</button>
+        <p class="muted" style="margin-bottom: 12px;">No timetable yet. Add one to see stats.</p>
+        <button id="stats-go-timetable-btn" type="button" class="pill-btn pill-btn--accent">Add timetable</button>
       </section>
     `;
     wireBackupReminderBanner();
@@ -2629,7 +2627,7 @@ function renderStatsTab() {
   const overallAdviceTone = getAdviceToneClass(overallAdvice);
   const overallStatusLabel =
     overall.taken <= 0
-      ? "No classes taken yet"
+      ? "No classes yet"
       : isAtOrAboveTarget(overall.attended, overall.taken, targetPct)
       ? `✓ On track (≥ ${targetPct}%)`
       : `! Below ${targetPct}%`;
@@ -2667,7 +2665,7 @@ function renderStatsTab() {
         <div class="stats-overall-details">
           <span class="status-pill ${overallTone.toneClass}">${escapeHtml(overallStatusLabel)}</span>
           <p class="stats-big-count num">
-            <strong>${overall.attended}</strong> / ${overall.taken} units attended
+            <strong>${overall.attended}</strong> / ${overall.taken} attended
           </p>
           <p class="stats-sub-counts num">
             OD: ${overall.od} · Cancelled: ${overall.cancelled}
@@ -2690,7 +2688,7 @@ function renderStatsTab() {
       const adviceTone = getAdviceToneClass(advice);
       const hasSplit = group.hasClass && group.hasLab;
       const titleLabel = hasSplit
-        ? `${group.subject} (combined)`
+        ? `${group.subject} (total)`
         : group.subject;
 
       let splitHtml = "";
@@ -2730,7 +2728,7 @@ function renderStatsTab() {
           class="card stats-subject-card stats-subject-btn"
           data-subject="${escapeHtml(group.subject)}"
           style="--stripe-color: ${stripeVar};"
-          aria-label="View details for ${escapeHtml(group.subject)}"
+          aria-label="Open ${escapeHtml(group.subject)} details"
         >
           <div class="stats-subject-top">
             <div class="stats-subject-name-wrap">
@@ -2745,7 +2743,7 @@ function renderStatsTab() {
             </div>
           </div>
           <p class="stats-subject-meta num">
-            ${combined.attended} / ${combined.taken} units · OD: ${combined.od} · Cancelled: ${combined.cancelled}
+            ${combined.attended}/${combined.taken} attended · OD: ${combined.od} · Cancelled: ${combined.cancelled}
           </p>
           <p class="stats-advice num ${adviceTone}">${escapeHtml(advice.text)}</p>
           ${splitHtml}
@@ -2758,7 +2756,7 @@ function renderStatsTab() {
     <option value="OVERALL" ${projScope === "OVERALL" ? "selected" : ""}>Overall</option>
     ${groups
       .map((g) => {
-        const label = g.hasClass && g.hasLab ? `${g.subject} (combined)` : g.subject;
+        const label = g.hasClass && g.hasLab ? `${g.subject} (total)` : g.subject;
         return `<option value="${escapeHtml(g.subject)}" ${
           projScope === g.subject ? "selected" : ""
         }>${escapeHtml(label)}</option>`;
@@ -2770,7 +2768,7 @@ function renderStatsTab() {
     projMode === "until-date"
       ? `
         <div class="field-group">
-          <label class="field-label" for="proj-date-input">Last teaching day</label>
+          <label class="field-label" for="proj-date-input">Last day</label>
           <input
             id="proj-date-input"
             type="date"
@@ -2781,7 +2779,7 @@ function renderStatsTab() {
       `
       : `
         <div class="field-group">
-          <label class="field-label" for="proj-n-input">Remaining classes (N)</label>
+          <label class="field-label" for="proj-n-input">Classes left</label>
           <input
             id="proj-n-input"
             type="number"
@@ -2797,19 +2795,19 @@ function renderStatsTab() {
 
   const projectionCardHtml = `
     <section class="card projection-card">
-      <h2 class="card-title">Projection</h2>
+      <h2 class="card-title">Forecast</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-        See how many upcoming classes you can miss or must attend to hit ${targetPct}%.
+        See how many future classes you can miss for ${targetPct}%.
       </p>
 
       <div class="field-group">
-        <label class="field-label" for="proj-scope-select">Calculate for</label>
+        <label class="field-label" for="proj-scope-select">Subject</label>
         <select id="proj-scope-select" class="select-input">
           ${scopeOptionsHtml}
         </select>
       </div>
 
-      <div class="segmented-row" role="group" aria-label="Projection mode">
+      <div class="segmented-row" role="group" aria-label="Forecast mode">
         <button
           id="proj-mode-date-btn"
           type="button"
@@ -2821,7 +2819,7 @@ function renderStatsTab() {
           type="button"
           class="seg-btn"
           aria-pressed="${projMode === "manual-n" ? "true" : "false"}"
-        >If N remain</button>
+        >Next N classes</button>
       </div>
 
       ${modeInputHtml}
@@ -2913,10 +2911,10 @@ function renderSaveDialogHtml() {
 
   const breakdownParts = [];
   if (impact.deletedSlotMarks > 0) {
-    breakdownParts.push(`${impact.deletedSlotMarks} from deleted slots`);
+    breakdownParts.push(`${impact.deletedSlotMarks} from removed classes`);
   }
   if (impact.reducedUnitMarks > 0) {
-    breakdownParts.push(`${impact.reducedUnitMarks} from reduced units`);
+    breakdownParts.push(`${impact.reducedUnitMarks} from shorter classes`);
   }
   const breakdownText =
     breakdownParts.length > 0 ? ` (${breakdownParts.join(", ")})` : "";
@@ -2927,19 +2925,19 @@ function renderSaveDialogHtml() {
         <div class="dialog-warning-box num">
           <strong>${totalRemoved} saved mark${
           totalRemoved === 1 ? "" : "s"
-        } will be removed</strong>${escapeHtml(breakdownText)}.
+        } will be deleted</strong>${escapeHtml(breakdownText)}.
         </div>
       `
       : `
         <p class="dialog-safe-note">
-          0 saved marks will be removed. Edited slots keep their marks.
+          No marks will be deleted.
         </p>
       `;
 
   const confirmLabel =
     scope === "whole-semester" && totalRemoved > 0
-      ? `Confirm & remove ${totalRemoved} mark${totalRemoved === 1 ? "" : "s"}`
-      : "Confirm save";
+      ? `Delete ${totalRemoved} mark${totalRemoved === 1 ? "" : "s"}`
+      : "Save";
 
   return `
     <div id="save-dialog-backdrop" class="dialog-backdrop">
@@ -2949,10 +2947,7 @@ function renderSaveDialogHtml() {
         aria-modal="true"
         aria-labelledby="save-dialog-title"
       >
-        <h2 id="save-dialog-title" class="card-title">How should this change apply?</h2>
-        <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-          Choose whether to start a new version today or rewrite the whole semester.
-        </p>
+        <h2 id="save-dialog-title" class="card-title">Apply changes from when?</h2>
 
         <div class="dialog-choice-list">
           <button
@@ -2961,11 +2956,9 @@ function renderSaveDialogHtml() {
             class="dialog-choice-btn"
             aria-pressed="${scope === "from-today" ? "true" : "false"}"
           >
-            <span class="dialog-choice-title">From today onward</span>
+            <span class="dialog-choice-title">From today</span>
             <span class="dialog-choice-desc">
-              Past days keep the old timetable. New schedule applies from ${escapeHtml(
-                todayReadable
-              )}.
+              Keeps past days. Applies from ${escapeHtml(todayReadable)}.
             </span>
           </button>
 
@@ -2975,9 +2968,9 @@ function renderSaveDialogHtml() {
             class="dialog-choice-btn"
             aria-pressed="${scope === "whole-semester" ? "true" : "false"}"
           >
-            <span class="dialog-choice-title">Whole semester (rewrite past days)</span>
+            <span class="dialog-choice-title">All days (changes past too)</span>
             <span class="dialog-choice-desc">
-              Updates past days too. Slots that were only edited keep their marks.
+              Updates past days. Edited classes keep their marks.
             </span>
             ${removalNoteHtml}
           </button>
@@ -3074,7 +3067,7 @@ function renderImportResults(containerEl, confirmBtn, parsed) {
     errorsHtml = `
       <div style="margin-top: 12px;">
         <p style="margin: 0 0 6px; font-weight: 600; color: var(--risk);">
-          Errors (${errors.length}) — fix before continuing:
+          Fix ${errors.length} error${errors.length === 1 ? "" : "s"}:
         </p>
         <ul style="margin: 0; padding-left: 18px; color: var(--risk); font-size: 14px;">
           ${errors
@@ -3093,7 +3086,7 @@ function renderImportResults(containerEl, confirmBtn, parsed) {
     warningsHtml = `
       <div style="margin-top: 12px;">
         <p class="import-warning-heading">
-          Warnings (${warnings.length}):
+          ${warnings.length} warning${warnings.length === 1 ? "" : "s"}:
         </p>
         <ul class="import-warning-list">
           ${warnings
@@ -3111,14 +3104,14 @@ function renderImportResults(containerEl, confirmBtn, parsed) {
   if (slots.length === 0) {
     previewHtml = `
       <p class="muted" style="margin: 12px 0 0; font-size: 14px;">
-        Paste your Format X timetable above to see a preview.
+        Paste your timetable above to preview.
       </p>
     `;
   } else {
     previewHtml = `
       <div style="margin-top: 16px; overflow-x: auto;">
         <p style="margin: 0 0 8px; font-weight: 600; font-size: 14px;">
-          Preview (${slots.length} slot${slots.length === 1 ? "" : "s"})
+          Preview (${slots.length})
         </p>
         <table class="preview-table">
           <thead>
@@ -3157,17 +3150,17 @@ function renderImportResults(containerEl, confirmBtn, parsed) {
 function renderImportScreen() {
   screenEl.innerHTML = `
     <header class="screen-header">
-      <p class="eyebrow">Timetable Setup</p>
-      <h1 class="screen-title">Import Timetable</h1>
+      <p class="eyebrow">Timetable</p>
+      <h1 class="screen-title">Import timetable</h1>
     </header>
     <section class="card">
       <div class="btn-row" style="margin-bottom: 12px;">
         <button id="back-btn" type="button" class="pill-btn btn-sm">Back</button>
         <button id="copy-prompt-btn" type="button" class="pill-btn btn-sm">Copy AI prompt</button>
-        <button id="import-sample-btn" type="button" class="pill-btn btn-sm">Load sample</button>
+        <button id="import-sample-btn" type="button" class="pill-btn btn-sm">Try sample</button>
       </div>
       <p id="copy-status" class="muted" style="margin: 0 0 8px; font-size: 13px; min-height: 18px;"></p>
-      <label for="timetable-input" class="field-label">Paste Format X text</label>
+      <label for="timetable-input" class="field-label">Timetable text</label>
       <textarea
         id="timetable-input"
         rows="8"
@@ -3182,7 +3175,7 @@ function renderImportScreen() {
           class="pill-btn pill-btn--accent"
           style="width: 100%;"
           disabled
-        >Confirm import</button>
+        >Import</button>
       </div>
     </section>
     ${renderSaveDialogHtml()}
@@ -3213,10 +3206,10 @@ function renderImportScreen() {
       } else {
         copyTextFallback(AI_PROMPT);
       }
-      copyStatusEl.textContent = "AI prompt copied. Paste it into any AI with your timetable.";
+      copyStatusEl.textContent = "Prompt copied. Paste it in any AI with your timetable.";
     } catch {
       copyTextFallback(AI_PROMPT);
-      copyStatusEl.textContent = "AI prompt copied.";
+      copyStatusEl.textContent = "Prompt copied.";
     }
   });
 
@@ -3225,7 +3218,7 @@ function renderImportScreen() {
     textarea.value = importDraftText;
     latestParsed = parseTimetable(importDraftText);
     renderImportResults(feedbackEl, confirmBtn, latestParsed);
-    copyStatusEl.textContent = "Sample timetable filled in below.";
+    copyStatusEl.textContent = "Sample timetable loaded.";
   });
 
   textarea.addEventListener("input", () => {
@@ -3277,7 +3270,7 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
 
   return `
     <section class="card editor-form-card">
-      <h2 class="card-title">${isAdd ? "Add slot" : "Edit slot"}</h2>
+      <h2 class="card-title">${isAdd ? "Add class" : "Edit class"}</h2>
       <div class="field-group">
         <label class="field-label" for="ed-slot-day">Day</label>
         <select id="ed-slot-day" class="select-input">
@@ -3293,7 +3286,7 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
 
       <div class="form-grid-2 field-group">
         <div>
-          <label class="field-label" for="ed-slot-start">Start time</label>
+          <label class="field-label" for="ed-slot-start">Start</label>
           <input
             id="ed-slot-start"
             type="time"
@@ -3302,7 +3295,7 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
           >
         </div>
         <div>
-          <label class="field-label" for="ed-slot-end">End time</label>
+          <label class="field-label" for="ed-slot-end">End</label>
           <input
             id="ed-slot-end"
             type="time"
@@ -3318,7 +3311,7 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
           <select id="ed-slot-type" class="select-input">
             <option value="class" ${editorSlotType === "class" ? "selected" : ""}>Class</option>
             <option value="lab" ${editorSlotType === "lab" ? "selected" : ""}>Lab</option>
-            <option value="free" ${editorSlotType === "free" ? "selected" : ""}>Free period</option>
+            <option value="free" ${editorSlotType === "free" ? "selected" : ""}>Free</option>
           </select>
         </div>
         <div>
@@ -3367,7 +3360,7 @@ function renderEditorSlotFormHtml(subjectSuggestions) {
 
       <div class="btn-row">
         <button id="ed-apply-slot-btn" type="button" class="pill-btn pill-btn--accent btn-sm">
-          ${isAdd ? "Add to draft" : "Update slot"}
+          ${isAdd ? "Add" : "Save"}
         </button>
         <button id="ed-cancel-slot-btn" type="button" class="pill-btn btn-sm">Cancel</button>
       </div>
@@ -3416,8 +3409,8 @@ function renderTimetableEditorScreen() {
         <p class="muted">
           ${
             sortedDraft.length === 0
-              ? "No slots yet — tap + Add slot to create your timetable."
-              : `No slots on ${ALL_DAY_MAP[editorDayFilter] || editorDayFilter}.`
+              ? "No classes yet. Tap + Add."
+              : `No classes on ${ALL_DAY_MAP[editorDayFilter] || editorDayFilter}.`
           }
         </p>
       </section>
@@ -3444,7 +3437,7 @@ function renderTimetableEditorScreen() {
                     <div class="tt-editor-info">
                       <div class="class-meta">
                         <span class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</span>
-                        <span>Free period</span>
+                        <span>Free</span>
                       </div>
                     </div>
                     <div class="item-actions">
@@ -3512,27 +3505,27 @@ function renderTimetableEditorScreen() {
 
   screenEl.innerHTML = `
     <header class="screen-header">
-      <p class="eyebrow">Timetable Setup</p>
-      <h1 class="screen-title">Edit Timetable</h1>
+      <p class="eyebrow">Timetable</p>
+      <h1 class="screen-title">Edit timetable</h1>
     </header>
 
     <section class="card editor-toolbar">
       <div class="btn-row" style="justify-content: space-between;">
         <button id="ed-back-btn" type="button" class="pill-btn btn-sm">Back</button>
         <div class="btn-row">
-          <button id="ed-add-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
+          <button id="ed-add-btn" type="button" class="pill-btn btn-sm">+ Add</button>
           <button
             id="ed-save-btn"
             type="button"
             class="pill-btn pill-btn--accent btn-sm"
             ${saveDisabled ? "disabled" : ""}
-          >Save timetable</button>
+          >Save</button>
         </div>
       </div>
       <p class="muted num" style="font-size: 13px; margin-top: 8px;">
         ${sortedDraft.length} slot${sortedDraft.length === 1 ? "" : "s"}${
-          editorDirty ? " · Unsaved edits" : ""
-        }${editorFormMode ? " · Finish or cancel the open slot first" : ""}
+          editorDirty ? " · Unsaved" : ""
+        }${editorFormMode ? " · Close open form first" : ""}
       </p>
     </section>
 
@@ -3550,7 +3543,7 @@ function renderTimetableEditorScreen() {
               class="pill-btn pill-btn--accent"
               style="width: 100%;"
               ${saveDisabled ? "disabled" : ""}
-            >Save timetable</button>
+            >Save</button>
           </div>
         `
         : ""
@@ -3561,7 +3554,7 @@ function renderTimetableEditorScreen() {
 
   document.getElementById("ed-back-btn").addEventListener("click", () => {
     if (editorDirty) {
-      const ok = window.confirm("Discard unsaved timetable changes?");
+      const ok = window.confirm("Discard unsaved changes?");
       if (!ok) return;
     }
     editorSaveDialog = null;
@@ -3698,7 +3691,7 @@ function renderTimetableEditorScreen() {
       applyBtn.addEventListener("click", () => {
         editorFormError = "";
         if (!editorSlotStart || !editorSlotEnd || editorSlotEnd <= editorSlotStart) {
-          editorFormError = "End time must be after start time.";
+          editorFormError = "End time must be later than start.";
           renderScreen();
           return;
         }
@@ -3706,7 +3699,7 @@ function renderTimetableEditorScreen() {
         const isFree = editorSlotType === "free";
         const subject = isFree ? "FREE" : editorSlotSubject.trim();
         if (!isFree && !subject) {
-          editorFormError = "Please enter a subject name.";
+          editorFormError = "Enter a subject name.";
           renderScreen();
           return;
         }
@@ -3715,7 +3708,7 @@ function renderTimetableEditorScreen() {
         if (!isFree) {
           units = Number(editorSlotUnits);
           if (!Number.isInteger(units) || units < 1 || units > 6) {
-            editorFormError = "Units must be a whole number from 1 to 6.";
+            editorFormError = "Enter a whole number from 1 to 6.";
             renderScreen();
             return;
           }
@@ -3797,20 +3790,20 @@ function renderWeekAttendanceBadge(attendance) {
 }
 
 function describeWeekAttendanceLabel(attendance) {
-  if (!attendance || attendance.kind === "free") return "Free period";
+  if (!attendance || attendance.kind === "free") return "Free";
   if (attendance.kind === "uniform") {
     const name = STATUS_NAMES[attendance.status] || attendance.status;
     return attendance.auto && attendance.status === "P" ? `${name} (auto)` : name;
   }
-  if (attendance.kind === "mixed") return "Mixed units";
+  if (attendance.kind === "mixed") return "Mixed";
   return "Unmarked";
 }
 
 function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
   if (!grid.hasAnySlots) {
     const emptyMsg = hasAnyTimetable
-      ? "No classes scheduled this week."
-      : "No timetable yet — create or import one below to see your weekly grid.";
+      ? "No classes this week."
+      : "No timetable yet. Edit or import one below.";
     return `<p class="muted" style="font-size: 14px;">${emptyMsg}</p>`;
   }
 
@@ -3885,7 +3878,7 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
                 style="grid-column: ${gridCol}; grid-row: ${cell.startRow} / ${cell.endRow};"
                 aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} to ${escapeHtml(
                   slot.end
-                )} Free period, open in Today"
+                )} Free, open in Today"
               >
                 <span class="week-cell-time num">${escapeHtml(slot.start)}–${escapeHtml(
                   slot.end
@@ -3948,7 +3941,7 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
         ${columnsHtml}
       </div>
     </div>
-    <p class="week-grid-hint">Tap any class to open that day in Today.</p>
+    <p class="week-grid-hint">Tap a class to open that day.</p>
   `;
 }
 
@@ -3969,14 +3962,14 @@ function renderTimetableTab() {
   const draftDateHint = wdDraftDate
     ? draftDateDay === "SAT" || draftDateDay === "SUN"
       ? `${formatTodayHeader(wdDraftDate).weekday}, ${formatDateReadable(wdDraftDate)}`
-      : "Pick a Saturday or Sunday — weekdays already follow your timetable."
+      : "Pick a Saturday or Sunday."
     : "";
 
   const modeSectionHtml =
     wdDraftMode === "follow"
       ? `
         <div class="field-group">
-          <label class="field-label" for="wd-follow-select">Follow which weekday's timetable?</label>
+          <label class="field-label" for="wd-follow-select">Copy which day?</label>
           <select id="wd-follow-select" class="select-input">
             ${WEEKDAY_OPTIONS.map(
               (w) => `
@@ -3990,7 +3983,7 @@ function renderTimetableTab() {
       `
       : `
         <div class="custom-editor-box">
-          <p class="field-label" style="margin-bottom: 8px;">Custom slots for this date</p>
+          <p class="field-label" style="margin-bottom: 8px;">Classes for this day</p>
           ${
             wdDraftSlots.length > 0
               ? `
@@ -4003,7 +3996,7 @@ function renderTimetableTab() {
                           <strong class="num">${escapeHtml(slot.start)}–${escapeHtml(slot.end)}</strong>
                           ${
                             slot.free
-                              ? `<span class="muted"> · Free period</span>`
+                              ? `<span class="muted"> · Free</span>`
                               : ` · ${escapeHtml(slot.subject)} (${escapeHtml(slot.type)}, ${
                                   slot.units
                                 }u)`
@@ -4020,7 +4013,7 @@ function renderTimetableTab() {
                     .join("")}
                 </div>
               `
-              : `<p class="muted" style="font-size: 13px; margin-bottom: 10px;">No custom slots added yet.</p>`
+              : `<p class="muted" style="font-size: 13px; margin-bottom: 10px;">No classes added yet.</p>`
           }
           <div class="form-grid-2 field-group">
             <div>
@@ -4042,7 +4035,7 @@ function renderTimetableTab() {
               <select id="wd-slot-type" class="select-input">
                 <option value="class" ${wdSlotType === "class" ? "selected" : ""}>Class</option>
                 <option value="lab" ${wdSlotType === "lab" ? "selected" : ""}>Lab</option>
-                <option value="free" ${wdSlotType === "free" ? "selected" : ""}>Free period</option>
+                <option value="free" ${wdSlotType === "free" ? "selected" : ""}>Free</option>
               </select>
             </div>
             <div>
@@ -4074,25 +4067,25 @@ function renderTimetableTab() {
               `
               : ""
           }
-          <button id="wd-add-slot-btn" type="button" class="pill-btn btn-sm">+ Add slot</button>
+          <button id="wd-add-slot-btn" type="button" class="pill-btn btn-sm">+ Add</button>
         </div>
       `;
 
   const savedWorkingHtml =
     workingEntries.length === 0
-      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No working Saturdays or Sundays added yet.</p>`
+      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra working days.</p>`
       : `
         <div class="item-list">
           ${workingEntries
             .map(({ dateStr, entry }) => {
               const header = formatTodayHeader(dateStr);
               const desc = Array.isArray(entry.slots)
-                ? `Custom (${entry.slots.length} slot${entry.slots.length === 1 ? "" : "s"})`
-                : `Follows ${WEEKDAY_MAP[entry.follow] || entry.follow}'s timetable`;
+                ? `Custom (${entry.slots.length})`
+                : `Copies ${WEEKDAY_MAP[entry.follow] || entry.follow}`;
               const sched = getScheduleForDate(state, dateStr);
               const holidayOverrideNote =
                 sched.status === "holiday" && sched.holidayReason === "extra"
-                  ? ` · Overridden by holiday (${sched.label})`
+                  ? ` · Blocked by holiday (${sched.label})`
                   : "";
               return `
                 <div class="item-row">
@@ -4129,7 +4122,7 @@ function renderTimetableTab() {
 
   const holidaysListHtml =
     sortedHolidays.length === 0
-      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra holidays added yet.</p>`
+      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No holidays added.</p>`
       : `
         <div class="item-list">
           ${sortedHolidays
@@ -4206,7 +4199,7 @@ function renderTimetableTab() {
         aria-controls="wd-collapsible"
       >
         <span class="collapse-title-group">
-          <span class="collapse-title">Working Saturday / Sunday</span>
+          <span class="collapse-title">Extra working days</span>
           ${
             workingEntries.length > 0
               ? `<span class="collapse-count num">${workingEntries.length}</span>`
@@ -4222,11 +4215,11 @@ function renderTimetableTab() {
         <div class="collapsible-inner">
           <div class="collapse-body">
             <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
-              Enable a weekend date by following a weekday's timetable or setting custom slots.
+              Add classes on a Saturday or Sunday.
             </p>
 
             <div class="field-group">
-              <label class="field-label" for="wd-date">Saturday or Sunday date</label>
+              <label class="field-label" for="wd-date">Weekend date</label>
               <input id="wd-date" type="date" class="text-input num" value="${escapeHtml(
                 wdDraftDate
               )}">
@@ -4243,13 +4236,13 @@ function renderTimetableTab() {
                 type="button"
                 class="seg-btn"
                 aria-pressed="${wdDraftMode === "follow" ? "true" : "false"}"
-              >Follow weekday</button>
+              >Copy weekday</button>
               <button
                 id="wd-mode-custom-btn"
                 type="button"
                 class="seg-btn"
                 aria-pressed="${wdDraftMode === "custom" ? "true" : "false"}"
-              >Custom slots</button>
+              >Custom classes</button>
             </div>
 
             ${modeSectionHtml}
@@ -4257,7 +4250,7 @@ function renderTimetableTab() {
             ${wdFormError ? `<p class="form-error">${escapeHtml(wdFormError)}</p>` : ""}
 
             <button id="wd-save-btn" type="button" class="pill-btn pill-btn--accent">
-              Save working day
+              Save
             </button>
 
             ${savedWorkingHtml}
@@ -4275,7 +4268,7 @@ function renderTimetableTab() {
         aria-controls="holidays-collapsible"
       >
         <span class="collapse-title-group">
-          <span class="collapse-title">Extra holidays</span>
+          <span class="collapse-title">Holidays</span>
           ${
             sortedHolidays.length > 0
               ? `<span class="collapse-count num">${sortedHolidays.length}</span>`
@@ -4291,12 +4284,12 @@ function renderTimetableTab() {
         <div class="collapsible-inner">
           <div class="collapse-body">
             <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
-              Add a single date or a date range. Holiday dates are excluded from classes and stats.
+              Skip a day or date range.
             </p>
 
             <div class="form-grid-2 field-group">
               <div>
-                <label class="field-label" for="holiday-from">From date</label>
+                <label class="field-label" for="holiday-from">From</label>
                 <input
                   id="holiday-from"
                   type="date"
@@ -4305,7 +4298,7 @@ function renderTimetableTab() {
                 >
               </div>
               <div>
-                <label class="field-label" for="holiday-to">To date (optional)</label>
+                <label class="field-label" for="holiday-to">To (optional)</label>
                 <input
                   id="holiday-to"
                   type="date"
@@ -4316,7 +4309,7 @@ function renderTimetableTab() {
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="holiday-label">Label (optional)</label>
+              <label class="field-label" for="holiday-label">Name (optional)</label>
               <input
                 id="holiday-label"
                 type="text"
@@ -4329,7 +4322,7 @@ function renderTimetableTab() {
             ${holidayFormError ? `<p class="form-error">${escapeHtml(holidayFormError)}</p>` : ""}
 
             <button id="add-holiday-btn" type="button" class="pill-btn pill-btn--accent">
-              Add holiday
+              Add
             </button>
 
             ${holidaysListHtml}
@@ -4474,7 +4467,7 @@ function renderTimetableTab() {
     addSlotBtn.addEventListener("click", () => {
       wdFormError = "";
       if (!wdSlotStart || !wdSlotEnd || wdSlotEnd <= wdSlotStart) {
-        wdFormError = "End time must be after start time.";
+        wdFormError = "End time must be later than start.";
         renderScreen();
         return;
       }
@@ -4482,7 +4475,7 @@ function renderTimetableTab() {
       const isFree = wdSlotType === "free";
       const subject = isFree ? "FREE" : wdSlotSubject.trim();
       if (!isFree && !subject) {
-        wdFormError = "Please enter a subject name.";
+        wdFormError = "Enter a subject name.";
         renderScreen();
         return;
       }
@@ -4491,7 +4484,7 @@ function renderTimetableTab() {
       if (!isFree) {
         units = Number(wdSlotUnits);
         if (!Number.isInteger(units) || units < 1 || units > 6) {
-          wdFormError = "Units must be a whole number from 1 to 6.";
+          wdFormError = "Enter a whole number from 1 to 6.";
           renderScreen();
           return;
         }
@@ -4527,14 +4520,14 @@ function renderTimetableTab() {
   document.getElementById("wd-save-btn").addEventListener("click", () => {
     wdFormError = "";
     if (!wdDraftDate || !parseDateLocal(wdDraftDate)) {
-      wdFormError = "Please pick a valid date.";
+      wdFormError = "Pick a valid date.";
       renderScreen();
       return;
     }
 
     const dayCode = getDayCode(wdDraftDate);
     if (dayCode !== "SAT" && dayCode !== "SUN") {
-      wdFormError = "Only Saturday or Sunday dates can be added as working weekend days.";
+      wdFormError = "Pick a Saturday or Sunday.";
       renderScreen();
       return;
     }
@@ -4544,7 +4537,7 @@ function renderTimetableTab() {
       map[wdDraftDate] = { follow: wdDraftFollow };
     } else {
       if (wdDraftSlots.length === 0) {
-        wdFormError = "Add at least one custom slot before saving.";
+        wdFormError = "Add at least one class first.";
         renderScreen();
         return;
       }
@@ -4611,19 +4604,19 @@ function renderTimetableTab() {
     const to = holidayFormTo.trim() || from;
 
     if (!from || !parseDateLocal(from)) {
-      holidayFormError = "Please select a valid start date.";
+      holidayFormError = "Pick a start date.";
       renderScreen();
       return;
     }
 
     if (!parseDateLocal(to)) {
-      holidayFormError = "Please select a valid end date.";
+      holidayFormError = "Pick an end date.";
       renderScreen();
       return;
     }
 
     if (to < from) {
-      holidayFormError = "End date cannot be earlier than start date.";
+      holidayFormError = "End date must be after start date.";
       renderScreen();
       return;
     }
@@ -4664,8 +4657,8 @@ function renderSettingsTab() {
   const lastDay = state.lastTeachingDay || "";
 
   const lastExportLabel = state.lastExportDate
-    ? `Last exported: ${formatDateReadable(state.lastExportDate)}`
-    : "Never exported yet";
+    ? `Last saved: ${formatDateReadable(state.lastExportDate)}`
+    : "Not saved yet";
 
   screenEl.innerHTML = `
     ${renderBackupReminderBannerHtml()}
@@ -4699,10 +4692,10 @@ function renderSettingsTab() {
     </section>
 
     <section class="card">
-      <h2 class="card-title">Attendance goals &amp; semester</h2>
+      <h2 class="card-title">Target &amp; dates</h2>
 
       <div class="field-group">
-        <label class="field-label" for="settings-target-input">Target percentage (%)</label>
+        <label class="field-label" for="settings-target-input">Target %</label>
         <input
           id="settings-target-input"
           type="number"
@@ -4723,7 +4716,7 @@ function renderSettingsTab() {
 
       <div class="form-grid-2 field-group">
         <div>
-          <label class="field-label" for="settings-sem-start">Semester start date</label>
+          <label class="field-label" for="settings-sem-start">Start date</label>
           <input
             id="settings-sem-start"
             type="date"
@@ -4732,7 +4725,7 @@ function renderSettingsTab() {
           >
         </div>
         <div>
-          <label class="field-label" for="settings-last-day">Last teaching day</label>
+          <label class="field-label" for="settings-last-day">Last day</label>
           <input
             id="settings-last-day"
             type="date"
@@ -4742,17 +4735,17 @@ function renderSettingsTab() {
         </div>
       </div>
       <p class="muted" style="font-size: 13px;">
-        Stats and auto-present only count classes from the semester start date onward.
+        Classes count from the start date on.
       </p>
     </section>
 
     <section class="card">
-      <h2 class="card-title">Auto-present</h2>
+      <h2 class="card-title">Auto Present</h2>
       <div class="switch-row">
         <div class="switch-info">
-          <span class="switch-title">Mark unmarked classes Present</span>
+          <span class="switch-title">Mark unmarked as Present</span>
           <span class="switch-sub">
-            Applies to past days and today after the cutoff time. Explicit stamps always win.
+            Marks empty past classes Present after cutoff time.
           </span>
         </div>
         <button
@@ -4761,13 +4754,13 @@ function renderSettingsTab() {
           role="switch"
           class="switch-btn"
           aria-checked="${autoEnabled ? "true" : "false"}"
-          aria-label="Auto-present"
+          aria-label="Auto Present"
         >
           <span class="switch-knob"></span>
         </button>
       </div>
       <div class="field-group" style="margin-top: 12px; margin-bottom: 0;">
-        <label class="field-label" for="settings-auto-time">Cutoff time</label>
+        <label class="field-label" for="settings-auto-time">After time</label>
         <input
           id="settings-auto-time"
           type="time"
@@ -4781,17 +4774,17 @@ function renderSettingsTab() {
     <section class="card">
       <h2 class="card-title">Backup</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 6px;">
-        Export a single JSON file with your settings, timetable, holidays, overrides, and records.
+        Save or restore all your data.
       </p>
       <p class="muted num" style="font-size: 13px; margin-bottom: 12px;">
         ${escapeHtml(lastExportLabel)}
       </p>
       <div class="btn-row">
         <button id="export-backup-btn" type="button" class="pill-btn pill-btn--accent btn-sm">
-          Export backup
+          Save backup
         </button>
         <label class="pill-btn btn-sm file-pill-label" for="import-backup-input">
-          Import backup
+          Restore backup
         </label>
         <input
           id="import-backup-input"
@@ -4824,12 +4817,12 @@ function renderSettingsTab() {
     </section>
 
     <section class="card">
-      <h2 class="card-title">Try with sample timetable</h2>
+      <h2 class="card-title">Sample timetable</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-        Load a 5-day college timetable (DSA, Maths, OS, DBMS, English) to explore all screens.
+        Load a 5-day sample to try the app.
       </p>
       <button id="load-sample-btn" type="button" class="pill-btn btn-sm">
-        Load sample timetable
+        Load sample
       </button>
       ${
         settingsStatusMsg
@@ -4841,9 +4834,9 @@ function renderSettingsTab() {
     </section>
 
     <section class="card danger-card">
-      <h2 class="card-title danger-title">Reset</h2>
+      <h2 class="card-title danger-title">Reset data</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
-        Erase all saved timetables, attendance stamps, holidays, and settings from this device.
+        Delete all timetables, marks, and settings.
       </p>
       <button
         id="open-reset-btn"
@@ -4860,11 +4853,11 @@ function renderSettingsTab() {
         <div class="collapsible-inner">
           <div class="danger-confirm-box">
             <p class="danger-confirm-text">
-              Are you sure? Everything will be permanently erased and the setup wizard will open.
+              Delete everything? This cannot be undone.
             </p>
             <div class="btn-row">
               <button id="confirm-reset-btn" type="button" class="pill-btn btn-sm btn-danger-fill">
-                Yes, reset everything
+                Delete everything
               </button>
               <button id="cancel-reset-btn" type="button" class="pill-btn btn-sm">
                 Cancel
@@ -4900,7 +4893,7 @@ function renderSettingsTab() {
     }
     const num = Number(trimmed);
     if (num < 1 || num > 100) {
-      settingsTargetError = "Target percentage must be between 1 and 100.";
+      settingsTargetError = "Enter a number from 1 to 100.";
       return;
     }
     settingsTargetError = "";
@@ -4968,7 +4961,7 @@ function renderSettingsTab() {
       }
     } catch {
       pendingBackup = null;
-      backupImportError = "Could not read the selected file.";
+      backupImportError = "Could not read file. Pick another .json file.";
     }
     renderScreen();
   });
@@ -4979,7 +4972,7 @@ function renderSettingsTab() {
       state = restoreBackupState(pendingBackup.state);
       syncThemeFromState();
       resetTransientUiState();
-      backupStatusMsg = "Backup restored. All data updated.";
+      backupStatusMsg = "Backup restored.";
       selectedDate = todayDateStr();
       timetableWeekStart = getMondayOfWeek(selectedDate);
       renderScreen();
@@ -5001,7 +4994,7 @@ function renderSettingsTab() {
       Object.keys(state.records || {}).length > 0;
     if (hasExisting) {
       const ok = window.confirm(
-        "Replace your current timetable with the sample timetable? Marks on matching days/times may be removed."
+        "Replace your timetable with the sample? Some marks may be deleted."
       );
       if (!ok) return;
     }
@@ -5014,7 +5007,7 @@ function renderSettingsTab() {
     state = applyTimetableWholeSemester(state, parsed.slots, state.semesterStart || today);
     state.setupDone = true;
     save(state);
-    settingsStatusMsg = "Sample timetable loaded. Open Today or Timetable to try it.";
+    settingsStatusMsg = "Sample timetable loaded.";
     renderScreen();
   });
 

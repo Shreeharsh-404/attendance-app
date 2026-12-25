@@ -330,7 +330,7 @@ function applySubstitutions(state, dateStr, slots) {
       units: nextUnits,
       free: false,
       substituted: true,
-      originalSubject: slot.free ? "Free period" : slot.subject,
+      originalSubject: slot.free ? "Free" : slot.subject,
       originalFree: Boolean(slot.free),
       originalType: slot.type,
       originalUnits: slot.units
@@ -390,7 +390,7 @@ export function getScheduleForDate(state, dateStr) {
         .sort((a, b) => a.start.localeCompare(b.start));
       return {
         status: "classes",
-        label: "Custom schedule",
+        label: "Custom",
         isWorkingDay: true,
         custom: true,
         dayCode,
@@ -401,7 +401,7 @@ export function getScheduleForDate(state, dateStr) {
     const followCode = String(wd.follow || "").toUpperCase();
     if (VALID_DAYS.has(followCode)) {
       targetDayCode = followCode;
-      workingLabel = `Following ${followCode}`;
+      workingLabel = `Copies ${followCode}`;
     } else {
       return {
         status: "holiday",
@@ -1045,7 +1045,7 @@ export function adviceNow(a, t, P) {
       reachable: true,
       canMiss: 0,
       mustAttend: 0,
-      text: "No classes taken yet."
+      text: "No classes yet."
     };
   }
 
@@ -1066,7 +1066,7 @@ export function adviceNow(a, t, P) {
       reachable: true,
       canMiss: k,
       mustAttend: 0,
-      text: `You can miss the next ${k} ${unitWord} in a row`
+      text: `You can miss ${k} ${unitWord} in a row`
     };
   }
 
@@ -1076,7 +1076,7 @@ export function adviceNow(a, t, P) {
       reachable: false,
       canMiss: 0,
       mustAttend: null,
-      text: "Not reachable"
+      text: `Can't reach ${target}%`
     };
   }
 
@@ -1087,7 +1087,7 @@ export function adviceNow(a, t, P) {
     reachable: true,
     canMiss: 0,
     mustAttend: x,
-    text: `Attend the next ${x} ${unitWord} in a row to reach ${target}%`
+    text: `Attend next ${x} ${unitWord} for ${target}%`
   };
 }
 
@@ -1288,7 +1288,9 @@ export function getSubjectColorMap(state) {
 function parseTimeRange(text) {
   const match = /^(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})$/.exec(text);
   if (!match) {
-    return { error: `Bad time "${text}" (expected HH:MM-HH:MM)` };
+    return {
+      error: `Fix time "${text}" — use HH:MM-HH:MM (like 09:00-10:00).`
+    };
   }
 
   const startH = Number(match[1]);
@@ -1297,17 +1299,19 @@ function parseTimeRange(text) {
   const endM = Number(match[4]);
 
   if (startH > 23 || startM > 59 || endH > 23 || endM > 59) {
-    return { error: `Invalid clock time "${text}"` };
+    return {
+      error: `Time "${text}" is not valid. Use 24-hour time (00:00-23:59).`
+    };
   }
 
   const startMin = startH * 60 + startM;
   const endMin = endH * 60 + endM;
 
   if (endMin < startMin) {
-    return { error: `End time is earlier than start time in "${text}"` };
+    return { error: `End time in "${text}" must be after start time.` };
   }
   if (endMin === startMin) {
-    return { error: `End time must be after start time in "${text}"` };
+    return { error: `End time in "${text}" must be after start time.` };
   }
 
   const start = `${match[1]}:${match[2]}`;
@@ -1353,7 +1357,7 @@ export function parseTimetable(text) {
     if (parts.length < 3) {
       errors.push({
         line: lineNum,
-        message: "Too few fields (expected DAY | START-END | SUBJECT | TYPE | UNITS or FREE)"
+        message: "Line is missing parts. Use: DAY | START-END | SUBJECT | TYPE | UNITS (or FREE)."
       });
       continue;
     }
@@ -1362,7 +1366,10 @@ export function parseTimetable(text) {
 
     const day = parts[0].toUpperCase();
     if (!VALID_DAYS.has(day)) {
-      errors.push({ line: lineNum, message: `Unknown day "${parts[0]}"` });
+      errors.push({
+        line: lineNum,
+        message: `Unknown day "${parts[0]}". Use MON, TUE, WED, THU, FRI, SAT, or SUN.`
+      });
       lineHasError = true;
     }
 
@@ -1383,13 +1390,13 @@ export function parseTimetable(text) {
     } else if (parts.length !== 5) {
       errors.push({
         line: lineNum,
-        message: "Expected 5 fields: DAY | START-END | SUBJECT | TYPE | UNITS (or 3 fields for FREE)"
+        message: "Use 5 parts (DAY | START-END | SUBJECT | TYPE | UNITS) or 3 for FREE."
       });
       lineHasError = true;
     } else {
       subject = parts[2];
       if (!subject) {
-        errors.push({ line: lineNum, message: "Subject cannot be empty" });
+        errors.push({ line: lineNum, message: "Add a subject name." });
         lineHasError = true;
       }
 
@@ -1397,7 +1404,7 @@ export function parseTimetable(text) {
       if (!VALID_TYPES.has(type)) {
         errors.push({
           line: lineNum,
-          message: `Unknown type "${parts[3]}" (expected "class" or "lab")`
+          message: `Unknown type "${parts[3]}". Use "class" or "lab".`
         });
         lineHasError = true;
       }
@@ -1405,7 +1412,7 @@ export function parseTimetable(text) {
       if (!/^\d+$/.test(parts[4])) {
         errors.push({
           line: lineNum,
-          message: `Units must be a whole number between 1 and 6 (got "${parts[4]}")`
+          message: `Units must be 1 to 6 (got "${parts[4]}").`
         });
         lineHasError = true;
       } else {
@@ -1413,7 +1420,7 @@ export function parseTimetable(text) {
         if (units < 1 || units > 6) {
           errors.push({
             line: lineNum,
-            message: `Units must be a whole number between 1 and 6 (got "${parts[4]}")`
+            message: `Units must be 1 to 6 (got "${parts[4]}").`
           });
           lineHasError = true;
         }
@@ -1442,7 +1449,7 @@ export function parseTimetable(text) {
       if (time.startMin < prev.endMin && prev.startMin < time.endMin) {
         warnings.push({
           line: lineNum,
-          message: `Overlaps with ${prev.slot.start}-${prev.slot.end} (${prev.slot.subject}) on ${day}`
+          message: `Same time as ${prev.slot.start}-${prev.slot.end} (${prev.slot.subject}) on ${day}.`
         });
       }
     }
@@ -1536,8 +1543,8 @@ export function getSlotOverlapWarning(slots, candidateSlot, ignoreSlotId = null)
     if (!other || other.id === ignoreSlotId) continue;
     if (other.day !== candidateSlot.day) continue;
     if (candidateSlot.start < other.end && other.start < candidateSlot.end) {
-      const label = other.free ? "Free period" : other.subject;
-      return `Overlaps with ${other.start}–${other.end} (${label}) on ${other.day}.`;
+      const label = other.free ? "Free" : other.subject;
+      return `Same time as ${other.start}–${other.end} (${label}) on ${other.day}.`;
     }
   }
   return "";
