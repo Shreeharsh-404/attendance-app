@@ -177,17 +177,19 @@ let projManualNDraft = "10";
 let settingsTargetDraft = null;
 let settingsTargetError = "";
 let settingsStatusMsg = "";
-let holidayFormFrom = "";
-let holidayFormTo = "";
-let holidayFormLabel = "";
-let holidayFormError = "";
 let pendingBackup = null;
 let backupImportError = "";
 let backupStatusMsg = "";
 let showResetConfirm = false;
 let reminderDismissedSession = false;
 
-// UI-only transient state for Timetable > Working Saturday/Sunday
+// UI-only transient state for Timetable > Working Saturday/Sunday & Extra holidays
+let showWorkingDaysSection = false;
+let showHolidaysSection = false;
+let holidayFormFrom = "";
+let holidayFormTo = "";
+let holidayFormLabel = "";
+let holidayFormError = "";
 let wdDraftDate = "";
 let wdDraftMode = "follow";
 let wdDraftFollow = "MON";
@@ -325,6 +327,8 @@ function resetTransientUiState() {
   showWorkingDayPicker = false;
   workingDayFollowDraft = "MON";
   weekdayWorkingUndo.clear();
+  showWorkingDaysSection = false;
+  showHolidaysSection = false;
   showImport = false;
   importDraftText = "";
   showEditor = false;
@@ -3646,6 +3650,9 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
                   slot.end
                 )} Free period, open in Today"
               >
+                <span class="week-cell-time num">${escapeHtml(slot.start)}–${escapeHtml(
+                  slot.end
+                )}</span>
                 <span class="week-cell-subj">Free</span>
               </button>
             `;
@@ -3663,11 +3670,16 @@ function renderWeekGridHtml(grid, colorMap, today, hasAnyTimetable) {
               style="grid-column: ${gridCol}; grid-row: ${cell.startRow} / ${
                 cell.endRow
               }; --stripe-color: ${stripeVar};"
-              aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} ${escapeHtml(
-                slot.subject
-              )} ${escapeHtml(slot.type)}${changedLabel}, ${escapeHtml(statusLabel)}, open in Today"
+              aria-label="${escapeHtml(col.dayCode)} ${escapeHtml(slot.start)} to ${escapeHtml(
+                slot.end
+              )} ${escapeHtml(slot.subject)} ${escapeHtml(slot.type)}${changedLabel}, ${escapeHtml(
+                statusLabel
+              )}, open in Today"
             >
               <div class="week-cell-top">
+                <span class="week-cell-time num">${escapeHtml(slot.start)}–${escapeHtml(
+                  slot.end
+                )}</span>
                 <span class="week-cell-subj">${escapeHtml(slot.subject)}</span>
                 ${
                   slot.type === "lab"
@@ -3708,20 +3720,8 @@ function renderTimetableTab() {
   const currentMonday = getMondayOfWeek(today);
   const grid = getWeekGridModel(state, timetableWeekStart);
   const weekRangeLabel = formatWeekRangeLabel(grid.monday, grid.lastDate);
-  const versions = Array.isArray(state.timetableVersions) ? state.timetableVersions : [];
   const latest = getLatestTimetableVersion(state);
-  const slotCount = latest && Array.isArray(latest.slots) ? latest.slots.length : 0;
   const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
-
-  const summaryHtml = latest
-    ? `<p class="muted" style="margin: 0 0 12px; font-size: 14px;">
-         Saved timetable has <strong style="color: var(--ink);">${slotCount}</strong> slot${
-           slotCount === 1 ? "" : "s"
-         } (effective from <span class="num">${escapeHtml(latest.effectiveFrom)}</span>${
-           versions.length > 1 ? ` · ${versions.length} versions` : ""
-         }).
-       </p>`
-    : `<p class="muted" style="margin: 0 0 12px; font-size: 14px;">No timetable saved yet.</p>`;
 
   const workingDays = ensureWorkingDaysMap();
   const workingEntries = Object.keys(workingDays)
@@ -3884,6 +3884,39 @@ function renderTimetableTab() {
         </div>
       `;
 
+  const holidays = ensureHolidaysArray();
+  const sortedHolidays = holidays
+    .map((holiday, index) => ({ holiday, index }))
+    .filter((item) => item.holiday && item.holiday.from)
+    .sort((a, b) => a.holiday.from.localeCompare(b.holiday.from));
+
+  const holidaysListHtml =
+    sortedHolidays.length === 0
+      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra holidays added yet.</p>`
+      : `
+        <div class="item-list">
+          ${sortedHolidays
+            .map(
+              ({ holiday, index }) => `
+              <div class="item-row">
+                <div class="item-info">
+                  <p class="item-title">${escapeHtml(holiday.label || "Holiday")}</p>
+                  <p class="item-sub num">${escapeHtml(formatHolidayRangeText(holiday))}</p>
+                </div>
+                <div class="item-actions">
+                  <button
+                    type="button"
+                    class="pill-btn btn-sm btn-danger-outline delete-holiday-btn"
+                    data-holiday-index="${index}"
+                  >Delete</button>
+                </div>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      `;
+
   screenEl.innerHTML = `
     ${renderBackupReminderBannerHtml()}
     <header class="screen-header">
@@ -3913,61 +3946,159 @@ function renderTimetableTab() {
       ${renderWeekGridHtml(grid, colorMap, today, Boolean(latest))}
     </section>
 
-    <section class="card">
-      <h2 class="card-title">${TABS.timetable.cardTitle}</h2>
-      ${summaryHtml}
-      <div class="btn-row">
-        <button id="open-editor-btn" type="button" class="pill-btn pill-btn--accent">
-          ${latest ? "Edit timetable" : "Create manually"}
-        </button>
-        <button id="open-import-btn" type="button" class="pill-btn">
-          ${latest ? "Re-import Format X" : "Import timetable"}
-        </button>
+    <section class="card manage-tt-card">
+      <div class="manage-tt-row">
+        <span class="manage-tt-title">${TABS.timetable.cardTitle}</span>
+        <div class="manage-tt-actions">
+          <button id="open-editor-btn" type="button" class="pill-btn pill-btn--accent btn-sm">
+            Edit
+          </button>
+          <button id="open-import-btn" type="button" class="pill-btn btn-sm">
+            Import
+          </button>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2 class="card-title">Working Saturday / Sunday</h2>
-      <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
-        Enable a weekend date by following a weekday's timetable or setting custom slots.
-      </p>
-
-      <div class="field-group">
-        <label class="field-label" for="wd-date">Saturday or Sunday date</label>
-        <input id="wd-date" type="date" class="text-input num" value="${escapeHtml(
-          wdDraftDate
-        )}">
-        ${
-          draftDateHint
-            ? `<p class="item-sub" style="margin-top: 4px;">${escapeHtml(draftDateHint)}</p>`
-            : ""
-        }
-      </div>
-
-      <div class="segmented-row" role="group" aria-label="Working day mode">
-        <button
-          id="wd-mode-follow-btn"
-          type="button"
-          class="seg-btn"
-          aria-pressed="${wdDraftMode === "follow" ? "true" : "false"}"
-        >Follow weekday</button>
-        <button
-          id="wd-mode-custom-btn"
-          type="button"
-          class="seg-btn"
-          aria-pressed="${wdDraftMode === "custom" ? "true" : "false"}"
-        >Custom slots</button>
-      </div>
-
-      ${modeSectionHtml}
-
-      ${wdFormError ? `<p class="form-error">${escapeHtml(wdFormError)}</p>` : ""}
-
-      <button id="wd-save-btn" type="button" class="pill-btn pill-btn--accent">
-        Save working day
+    <section class="card collapse-card">
+      <button
+        id="wd-collapse-toggle"
+        type="button"
+        class="collapse-toggle-btn"
+        aria-expanded="${showWorkingDaysSection ? "true" : "false"}"
+        aria-controls="wd-collapsible"
+      >
+        <span class="collapse-title-group">
+          <span class="collapse-title">Working Saturday / Sunday</span>
+          ${
+            workingEntries.length > 0
+              ? `<span class="collapse-count num">${workingEntries.length}</span>`
+              : ""
+          }
+        </span>
+        <span class="collapse-arrow" aria-hidden="true">›</span>
       </button>
+      <div
+        id="wd-collapsible"
+        class="collapsible ${showWorkingDaysSection ? "is-open" : ""}"
+      >
+        <div class="collapsible-inner">
+          <div class="collapse-body">
+            <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
+              Enable a weekend date by following a weekday's timetable or setting custom slots.
+            </p>
 
-      ${savedWorkingHtml}
+            <div class="field-group">
+              <label class="field-label" for="wd-date">Saturday or Sunday date</label>
+              <input id="wd-date" type="date" class="text-input num" value="${escapeHtml(
+                wdDraftDate
+              )}">
+              ${
+                draftDateHint
+                  ? `<p class="item-sub" style="margin-top: 4px;">${escapeHtml(draftDateHint)}</p>`
+                  : ""
+              }
+            </div>
+
+            <div class="segmented-row" role="group" aria-label="Working day mode">
+              <button
+                id="wd-mode-follow-btn"
+                type="button"
+                class="seg-btn"
+                aria-pressed="${wdDraftMode === "follow" ? "true" : "false"}"
+              >Follow weekday</button>
+              <button
+                id="wd-mode-custom-btn"
+                type="button"
+                class="seg-btn"
+                aria-pressed="${wdDraftMode === "custom" ? "true" : "false"}"
+              >Custom slots</button>
+            </div>
+
+            ${modeSectionHtml}
+
+            ${wdFormError ? `<p class="form-error">${escapeHtml(wdFormError)}</p>` : ""}
+
+            <button id="wd-save-btn" type="button" class="pill-btn pill-btn--accent">
+              Save working day
+            </button>
+
+            ${savedWorkingHtml}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card collapse-card">
+      <button
+        id="holidays-collapse-toggle"
+        type="button"
+        class="collapse-toggle-btn"
+        aria-expanded="${showHolidaysSection ? "true" : "false"}"
+        aria-controls="holidays-collapsible"
+      >
+        <span class="collapse-title-group">
+          <span class="collapse-title">Extra holidays</span>
+          ${
+            sortedHolidays.length > 0
+              ? `<span class="collapse-count num">${sortedHolidays.length}</span>`
+              : ""
+          }
+        </span>
+        <span class="collapse-arrow" aria-hidden="true">›</span>
+      </button>
+      <div
+        id="holidays-collapsible"
+        class="collapsible ${showHolidaysSection ? "is-open" : ""}"
+      >
+        <div class="collapsible-inner">
+          <div class="collapse-body">
+            <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
+              Add a single date or a date range. Holiday dates are excluded from classes and stats.
+            </p>
+
+            <div class="form-grid-2 field-group">
+              <div>
+                <label class="field-label" for="holiday-from">From date</label>
+                <input
+                  id="holiday-from"
+                  type="date"
+                  class="text-input num"
+                  value="${escapeHtml(holidayFormFrom)}"
+                >
+              </div>
+              <div>
+                <label class="field-label" for="holiday-to">To date (optional)</label>
+                <input
+                  id="holiday-to"
+                  type="date"
+                  class="text-input num"
+                  value="${escapeHtml(holidayFormTo)}"
+                >
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="holiday-label">Label (optional)</label>
+              <input
+                id="holiday-label"
+                type="text"
+                class="text-input"
+                placeholder="e.g. Diwali, Exam break"
+                value="${escapeHtml(holidayFormLabel)}"
+              >
+            </div>
+
+            ${holidayFormError ? `<p class="form-error">${escapeHtml(holidayFormError)}</p>` : ""}
+
+            <button id="add-holiday-btn" type="button" class="pill-btn pill-btn--accent">
+              Add holiday
+            </button>
+
+            ${holidaysListHtml}
+          </div>
+        </div>
+      </div>
     </section>
   `;
   wireBackupReminderBanner();
@@ -4019,6 +4150,26 @@ function renderTimetableTab() {
     animateScreenTransition();
     renderScreen();
   });
+
+  const wdToggleBtn = document.getElementById("wd-collapse-toggle");
+  const wdCollapsible = document.getElementById("wd-collapsible");
+  if (wdToggleBtn && wdCollapsible) {
+    wdToggleBtn.addEventListener("click", () => {
+      showWorkingDaysSection = !showWorkingDaysSection;
+      wdToggleBtn.setAttribute("aria-expanded", String(showWorkingDaysSection));
+      wdCollapsible.classList.toggle("is-open", showWorkingDaysSection);
+    });
+  }
+
+  const holidaysToggleBtn = document.getElementById("holidays-collapse-toggle");
+  const holidaysCollapsible = document.getElementById("holidays-collapsible");
+  if (holidaysToggleBtn && holidaysCollapsible) {
+    holidaysToggleBtn.addEventListener("click", () => {
+      showHolidaysSection = !showHolidaysSection;
+      holidaysToggleBtn.setAttribute("aria-expanded", String(showHolidaysSection));
+      holidaysCollapsible.classList.toggle("is-open", showHolidaysSection);
+    });
+  }
 
   document.getElementById("wd-date").addEventListener("change", (e) => {
     wdDraftDate = e.target.value;
@@ -4202,6 +4353,65 @@ function renderTimetableTab() {
       renderScreen();
     });
   }
+
+  document.getElementById("holiday-from").addEventListener("change", (e) => {
+    holidayFormFrom = e.target.value;
+    holidayFormError = "";
+  });
+
+  document.getElementById("holiday-to").addEventListener("change", (e) => {
+    holidayFormTo = e.target.value;
+    holidayFormError = "";
+  });
+
+  document.getElementById("holiday-label").addEventListener("input", (e) => {
+    holidayFormLabel = e.target.value;
+  });
+
+  document.getElementById("add-holiday-btn").addEventListener("click", () => {
+    holidayFormError = "";
+    const from = holidayFormFrom.trim();
+    const to = holidayFormTo.trim() || from;
+
+    if (!from || !parseDateLocal(from)) {
+      holidayFormError = "Please select a valid start date.";
+      renderScreen();
+      return;
+    }
+
+    if (!parseDateLocal(to)) {
+      holidayFormError = "Please select a valid end date.";
+      renderScreen();
+      return;
+    }
+
+    if (to < from) {
+      holidayFormError = "End date cannot be earlier than start date.";
+      renderScreen();
+      return;
+    }
+
+    const added = addExtraHolidayWithConfirm(from, to, holidayFormLabel);
+    if (!added) return;
+
+    holidayFormFrom = "";
+    holidayFormTo = "";
+    holidayFormLabel = "";
+    holidayFormError = "";
+    renderScreen();
+  });
+
+  for (const btn of screenEl.querySelectorAll(".delete-holiday-btn")) {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.holidayIndex);
+      const list = ensureHolidaysArray();
+      if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+        list.splice(idx, 1);
+        save(state);
+        renderScreen();
+      }
+    });
+  }
 }
 
 function renderSettingsTab() {
@@ -4215,39 +4425,6 @@ function renderSettingsTab() {
   const autoTime = state.autoPresent?.time || "17:00";
   const semStart = state.semesterStart || "";
   const lastDay = state.lastTeachingDay || "";
-  const holidays = ensureHolidaysArray();
-
-  const sortedHolidays = holidays
-    .map((holiday, index) => ({ holiday, index }))
-    .filter((item) => item.holiday && item.holiday.from)
-    .sort((a, b) => a.holiday.from.localeCompare(b.holiday.from));
-
-  const holidaysListHtml =
-    sortedHolidays.length === 0
-      ? `<p class="muted" style="margin-top: 12px; font-size: 14px;">No extra holidays added yet.</p>`
-      : `
-        <div class="item-list">
-          ${sortedHolidays
-            .map(
-              ({ holiday, index }) => `
-              <div class="item-row">
-                <div class="item-info">
-                  <p class="item-title">${escapeHtml(holiday.label || "Holiday")}</p>
-                  <p class="item-sub num">${escapeHtml(formatHolidayRangeText(holiday))}</p>
-                </div>
-                <div class="item-actions">
-                  <button
-                    type="button"
-                    class="pill-btn btn-sm btn-danger-outline delete-holiday-btn"
-                    data-holiday-index="${index}"
-                  >Delete</button>
-                </div>
-              </div>
-            `
-            )
-            .join("")}
-        </div>
-      `;
 
   const lastExportLabel = state.lastExportDate
     ? `Last exported: ${formatDateReadable(state.lastExportDate)}`
@@ -4365,53 +4542,6 @@ function renderSettingsTab() {
     </section>
 
     <section class="card">
-      <h2 class="card-title">Extra holidays</h2>
-      <p class="muted" style="margin-bottom: 12px; font-size: 14px;">
-        Add a single date or a date range. Holiday dates are excluded from classes and stats.
-      </p>
-
-      <div class="form-grid-2 field-group">
-        <div>
-          <label class="field-label" for="holiday-from">From date</label>
-          <input
-            id="holiday-from"
-            type="date"
-            class="text-input num"
-            value="${escapeHtml(holidayFormFrom)}"
-          >
-        </div>
-        <div>
-          <label class="field-label" for="holiday-to">To date (optional)</label>
-          <input
-            id="holiday-to"
-            type="date"
-            class="text-input num"
-            value="${escapeHtml(holidayFormTo)}"
-          >
-        </div>
-      </div>
-
-      <div class="field-group">
-        <label class="field-label" for="holiday-label">Label (optional)</label>
-        <input
-          id="holiday-label"
-          type="text"
-          class="text-input"
-          placeholder="e.g. Diwali, Exam break"
-          value="${escapeHtml(holidayFormLabel)}"
-        >
-      </div>
-
-      ${holidayFormError ? `<p class="form-error">${escapeHtml(holidayFormError)}</p>` : ""}
-
-      <button id="add-holiday-btn" type="button" class="pill-btn pill-btn--accent">
-        Add holiday
-      </button>
-
-      ${holidaysListHtml}
-    </section>
-
-    <section class="card">
       <h2 class="card-title">Backup</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 6px;">
         Export a single JSON file with your settings, timetable, holidays, overrides, and records.
@@ -4474,7 +4604,7 @@ function renderSettingsTab() {
     </section>
 
     <section class="card danger-card">
-      <h2 class="card-title danger-title">Danger zone</h2>
+      <h2 class="card-title danger-title">Reset</h2>
       <p class="muted" style="font-size: 14px; margin-bottom: 12px;">
         Erase all saved timetables, attendance stamps, holidays, and settings from this device.
       </p>
@@ -4579,65 +4709,6 @@ function renderSettingsTab() {
     };
     save(state);
   });
-
-  document.getElementById("holiday-from").addEventListener("change", (e) => {
-    holidayFormFrom = e.target.value;
-    holidayFormError = "";
-  });
-
-  document.getElementById("holiday-to").addEventListener("change", (e) => {
-    holidayFormTo = e.target.value;
-    holidayFormError = "";
-  });
-
-  document.getElementById("holiday-label").addEventListener("input", (e) => {
-    holidayFormLabel = e.target.value;
-  });
-
-  document.getElementById("add-holiday-btn").addEventListener("click", () => {
-    holidayFormError = "";
-    const from = holidayFormFrom.trim();
-    const to = holidayFormTo.trim() || from;
-
-    if (!from || !parseDateLocal(from)) {
-      holidayFormError = "Please select a valid start date.";
-      renderScreen();
-      return;
-    }
-
-    if (!parseDateLocal(to)) {
-      holidayFormError = "Please select a valid end date.";
-      renderScreen();
-      return;
-    }
-
-    if (to < from) {
-      holidayFormError = "End date cannot be earlier than start date.";
-      renderScreen();
-      return;
-    }
-
-    const added = addExtraHolidayWithConfirm(from, to, holidayFormLabel);
-    if (!added) return;
-
-    holidayFormFrom = "";
-    holidayFormTo = "";
-    holidayFormLabel = "";
-    holidayFormError = "";
-    renderScreen();
-  });
-
-  for (const btn of screenEl.querySelectorAll(".delete-holiday-btn")) {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.holidayIndex);
-      const list = ensureHolidaysArray();
-      if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
-        list.splice(idx, 1);
-        save(state);
-        renderScreen();
-      }
-    });
-  }
 
   document.getElementById("export-backup-btn").addEventListener("click", () => {
     exportBackupFile();
@@ -4806,6 +4877,8 @@ for (const btn of tabButtons) {
     editorSaveDialog = null;
     showMarkHolidayForm = false;
     showWorkingDayPicker = false;
+    showWorkingDaysSection = false;
+    showHolidaysSection = false;
     showResetConfirm = false;
     settingsStatusMsg = "";
     backupStatusMsg = "";
