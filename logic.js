@@ -13,6 +13,7 @@ const WEEKDAY_NAMES = [
   "Friday",
   "Saturday"
 ];
+const WEEKDAY_SHORT_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_SHORT_NAMES = [
   "Jan",
   "Feb",
@@ -165,6 +166,17 @@ export function formatTodayHeader(dateStr) {
   const weekday = WEEKDAY_NAMES[date.getDay()];
   const dateLabel = `${date.getDate()} ${MONTH_SHORT_NAMES[date.getMonth()]} ${date.getFullYear()}`;
   return { weekday, dateLabel };
+}
+
+/**
+ * Formats a local "YYYY-MM-DD" string as e.g. "Mon, 12 Jan".
+ */
+export function formatShortDateLabel(dateStr) {
+  const date = parseDateLocal(dateStr);
+  if (!date) return String(dateStr || "");
+  const dayName = WEEKDAY_SHORT_NAMES[date.getDay()];
+  const monthName = MONTH_SHORT_NAMES[date.getMonth()];
+  return `${dayName}, ${date.getDate()} ${monthName}`;
 }
 
 export function recordKey(dateStr, slotId) {
@@ -552,6 +564,162 @@ export function getEffectiveUnitStatus(
   }
 
   return { status: null, auto: false };
+}
+
+/**
+ * Returns chronological (newest first) read-only attendance records for one subject
+ * across both class and lab slots, using getScheduleForDate and getEffectiveUnitStatus.
+ * Includes past working-day unmarked classes (status: null), skipping holidays and future days.
+ */
+export function getSubjectRecords(
+  state,
+  subject,
+  todayStr = todayDateStr(),
+  nowHHMM = currentTimeHHMM()
+) {
+  const cleanSubject = String(subject || "");
+  if (!cleanSubject) return [];
+
+  const semStart = getSemesterStart(state);
+  const lastDay = getLastTeachingDay(state);
+  const endScan = lastDay && lastDay < todayStr ? lastDay : todayStr;
+
+  const dates = new Set();
+  const records = state?.records;
+  if (records && typeof records === "object") {
+    for (const key of Object.keys(records)) {
+      const sep = key.indexOf("|");
+      if (sep <= 0) continue;
+      const dateStr = key.slice(0, sep);
+      if (!parseDateLocal(dateStr)) continue;
+      if (semStart && dateStr < semStart) continue;
+      dates.add(dateStr);
+    }
+  }
+
+  let startScan = semStart;
+  if (!startScan) {
+    const versions = Array.isArray(state?.timetableVersions)
+      ? state.timetableVersions
+      : [];
+    for (const v of versions) {
+      if (v && parseDateLocal(v.effectiveFrom)) {
+        if (!startScan || v.effectiveFrom < startScan) {
+          startScan = v.effectiveFrom;
+        }
+      }
+    }
+  }
+
+  const workingDays = state?.workingDays;
+  if (workingDays && typeof workingDays === "object" && !Array.isArray(workingDays)) {
+    for (const dateStr of Object.keys(workingDays)) {
+      if (!parseDateLocal(dateStr)) continue;
+      if (semStart && dateStr < semStart) continue;
+      if (dateStr <= endScan) {
+        dates.add(dateStr);
+      }
+    }
+  }
+
+  if (startScan && startScan <= endScan) {
+    let cur = startScan;
+    let guard = 0;
+    while (cur <= endScan && guard < 1000) {
+      guard += 1;
+      dates.add(cur);
+      cur = addDays(cur, 1);
+    }
+  }
+
+  const sortedDates = Array.from(dates).sort((a, b) => b.localeCompare(a));
+  const list = [];
+
+  for (const dateStr of sortedDates) {
+    const schedule = getScheduleForDate(state, dateStr);
+    if (schedule.status !== "classes") continue;
+
+    const slotsDesc = schedule.slots
+      .slice()
+      .sort((a, b) => b.start.localeCompare(a.start));
+
+    for (const slot of slotsDesc) {
+      if (slot.free || slot.subject !== cleanSubject) continue;
+
+      const key = recordKey(dateStr, slot.id);
+      const note = String(state?.records?.[key]?.note || "").trim();
+      const unitCount = Math.max(1, Number(slot.units) || 1);
+      const unitStatuses = [];
+
+      for (let i = 0; i < unitCount; i++) {
+        unitStatuses.push(
+          getEffectiveUnitStatus(state, dateStr, slot, i, todayStr, nowHHMM)
+        );
+      }
+
+      const firstStatus = unitStatuses[0].status;
+      const allSame = unitStatuses.every((u) => u.status === firstStatus);
+      const isPastOrEndedToday =
+        dateStr < todayStr || (dateStr === todayStr && slot.end <= nowHHMM);
+      const withinEnd = !lastDay || dateStr <= lastDay;
+
+      if (allSame) {
+        if (firstStatus !== null) {
+          list.push({
+            dateStr,
+            slotId: slot.id,
+            start: slot.start,
+            end: slot.end,
+            type: slot.type,
+            units: unitCount,
+            status: firstStatus,
+            auto: unitStatuses.every((u) => u.auto),
+            substituted: Boolean(slot.substituted),
+            note,
+            splitUnit: null,
+            totalUnits: unitCount
+          });
+        } else if (isPastOrEndedToday && withinEnd) {
+          list.push({
+            dateStr,
+            slotId: slot.id,
+            start: slot.start,
+            end: slot.end,
+            type: slot.type,
+            units: unitCount,
+            status: null,
+            auto: false,
+            substituted: Boolean(slot.substituted),
+            note,
+            splitUnit: null,
+            totalUnits: unitCount
+          });
+        }
+      } else {
+        for (let i = 0; i < unitCount; i++) {
+          const u = unitStatuses[i];
+          if (u.status !== null || (isPastOrEndedToday && withinEnd)) {
+            list.push({
+              dateStr,
+              slotId: slot.id,
+              start: slot.start,
+              end: slot.end,
+              type: slot.type,
+              units: 1,
+              status: u.status,
+              auto: u.auto,
+              substituted: Boolean(slot.substituted),
+              note,
+              splitUnit: i + 1,
+              totalUnits: unitCount
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return list;
 }
 
 function minutesFromHHMM(hhmm) {

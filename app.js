@@ -11,6 +11,7 @@ import {
   addDays,
   daysBetween,
   formatTodayHeader,
+  formatShortDateLabel,
   getDayCode,
   getMondayOfWeek,
   formatWeekRangeLabel,
@@ -21,6 +22,7 @@ import {
   restoreHolidayDate,
   getScheduleForDate,
   getEffectiveUnitStatus,
+  getSubjectRecords,
   getMarkedDatesInRange,
   getSubjectColorMap,
   countsFor,
@@ -92,6 +94,15 @@ const STATUS_NAMES = {
   OD: "OD",
   C: "Cancelled"
 };
+
+const DETAIL_FILTERS = [
+  { id: "ALL", label: "All" },
+  { id: "P", label: "Present" },
+  { id: "A", label: "Absent" },
+  { id: "OD", label: "OD" },
+  { id: "C", label: "Cancelled" },
+  { id: "UNMARKED", label: "Not marked" }
+];
 
 const ALL_DAYS = [
   { code: "MON", name: "Monday" },
@@ -167,11 +178,13 @@ let subDraftUnits = "1";
 let subFormError = "";
 let subCloseTimer = null;
 
-// UI-only transient state for Stats > Projection panel
+// UI-only transient state for Stats > Projection & Subject Detail
 let projScope = "OVERALL";
 let projMode = "until-date"; // "until-date" | "manual-n"
 let projDateDraft = null;
 let projManualNDraft = "10";
+let detailSubject = null;
+let detailFilter = "ALL";
 
 // UI-only transient state for Settings
 let settingsTargetDraft = null;
@@ -289,9 +302,16 @@ if (systemDarkQuery) {
 
 function animateScreenTransition() {
   if (!screenEl) return;
-  screenEl.classList.remove("is-entering");
+  screenEl.classList.remove("is-entering", "is-detail-entering");
   void screenEl.offsetWidth;
   screenEl.classList.add("is-entering");
+}
+
+function animateDetailTransition() {
+  if (!screenEl) return;
+  screenEl.classList.remove("is-entering", "is-detail-entering");
+  void screenEl.offsetWidth;
+  screenEl.classList.add("is-detail-entering");
 }
 
 function buildThemeSubjectMap(rawColorMap) {
@@ -343,6 +363,8 @@ function resetTransientUiState() {
   settingsStatusMsg = "";
   projDateDraft = null;
   projScope = "OVERALL";
+  detailSubject = null;
+  detailFilter = "ALL";
 }
 
 function ensureHolidaysArray() {
@@ -2364,9 +2386,206 @@ function renderProjectionOutcomeHtml(current, res, summaryLine) {
   `;
 }
 
+function renderDetailStatusBadge(record) {
+  if (record.status === "P") {
+    const label = record.auto ? "P · Present (auto)" : "P · Present";
+    return `<span class="detail-status-badge is-p ${record.auto ? "is-auto" : ""}">${escapeHtml(
+      label
+    )}</span>`;
+  }
+  if (record.status === "A") {
+    return `<span class="detail-status-badge is-a">A · Absent</span>`;
+  }
+  if (record.status === "OD") {
+    return `<span class="detail-status-badge is-od">OD</span>`;
+  }
+  if (record.status === "C") {
+    return `<span class="detail-status-badge is-c">C · Cancelled</span>`;
+  }
+  return `<span class="detail-status-badge is-unmarked">— · Not marked</span>`;
+}
+
+function renderSubjectDetailPage(subject, groups) {
+  const targetPct = getTargetPct();
+  const group = groups.find((g) => g.subject === subject);
+  const colorMap = buildThemeSubjectMap(getSubjectColorMap(state));
+  const stripeVar = colorMap.get(subject) || "var(--accent)";
+
+  const combined = countsFor(state, { subject });
+  const combinedPct = formatPct(combined.attended, combined.taken);
+  const tone = getStatusTone(combined.attended, combined.taken, targetPct);
+  const advice = adviceNow(combined.attended, combined.taken, targetPct);
+  const adviceTone = getAdviceToneClass(advice);
+
+  let splitSummaryHtml = "";
+  if (group && group.hasClass && group.hasLab) {
+    const cls = countsFor(state, { subject, type: "class" });
+    const lab = countsFor(state, { subject, type: "lab" });
+    splitSummaryHtml = `
+      <p class="detail-split-summary num">
+        Class: <strong>${escapeHtml(formatPct(cls.attended, cls.taken))}</strong> (${cls.attended}/${cls.taken})
+        · Lab: <strong>${escapeHtml(formatPct(lab.attended, lab.taken))}</strong> (${lab.attended}/${lab.taken})
+      </p>
+    `;
+  }
+
+  const allRecords = getSubjectRecords(state, subject);
+  const filterCounts = {
+    ALL: allRecords.length,
+    P: allRecords.filter((r) => r.status === "P").length,
+    A: allRecords.filter((r) => r.status === "A").length,
+    OD: allRecords.filter((r) => r.status === "OD").length,
+    C: allRecords.filter((r) => r.status === "C").length,
+    UNMARKED: allRecords.filter((r) => r.status === null).length
+  };
+
+  const visibleRecords = allRecords.filter((r) => {
+    if (detailFilter === "ALL") return true;
+    if (detailFilter === "UNMARKED") return r.status === null;
+    return r.status === detailFilter;
+  });
+
+  const emptyMessages = {
+    ALL: "No classes recorded for this subject yet.",
+    P: "No present classes recorded yet.",
+    A: "No absences recorded — keep it up!",
+    OD: "No OD classes recorded.",
+    C: "No cancelled classes recorded.",
+    UNMARKED: "All past classes are marked!"
+  };
+
+  const headerCardHtml = `
+    <div class="detail-top-bar">
+      <button id="detail-back-btn" type="button" class="pill-btn btn-sm">
+        ← Stats
+      </button>
+    </div>
+    <section
+      class="card detail-header-card"
+      style="--stripe-color: ${stripeVar};"
+    >
+      <div class="detail-header-top">
+        <h1 class="detail-subject-title">${escapeHtml(subject)}</h1>
+        <div class="stats-subject-right">
+          <span class="stats-subject-pct num ${tone.toneClass}">${escapeHtml(combinedPct)}</span>
+          <span class="status-pill status-pill--small ${tone.toneClass}">${escapeHtml(
+            tone.badgeText
+          )}</span>
+        </div>
+      </div>
+      <p class="stats-subject-meta num">
+        ${combined.attended} / ${combined.taken} units attended · OD: ${combined.od} · Cancelled: ${combined.cancelled}
+      </p>
+      <p class="stats-advice num ${adviceTone}">${escapeHtml(advice.text)}</p>
+      ${splitSummaryHtml}
+    </section>
+  `;
+
+  const filterChipsHtml = `
+    <div class="detail-filter-row" role="group" aria-label="Filter records">
+      ${DETAIL_FILTERS.map((f) => {
+        const isPressed = detailFilter === f.id;
+        return `
+          <button
+            type="button"
+            class="filter-chip-btn"
+            data-filter="${f.id}"
+            aria-pressed="${isPressed ? "true" : "false"}"
+          >
+            <span>${escapeHtml(f.label)}</span>
+            <span class="filter-chip-count num">${filterCounts[f.id]}</span>
+          </button>
+        `;
+      }).join("")}
+    </div>
+  `;
+
+  let listHtml = "";
+  if (visibleRecords.length === 0) {
+    listHtml = `
+      <section class="card">
+        <p class="muted">${escapeHtml(emptyMessages[detailFilter] || "No matching records.")}</p>
+      </section>
+    `;
+  } else {
+    listHtml = `
+      <div class="detail-record-list">
+        ${visibleRecords
+          .map((rec) => {
+            const typeBadgeHtml =
+              rec.type === "lab"
+                ? `<span class="lab-tag">Lab</span>`
+                : `<span class="class-tag">Class</span>`;
+            const unitMetaHtml =
+              rec.splitUnit !== null
+                ? `<span class="num">Hour ${rec.splitUnit}/${rec.totalUnits}</span>`
+                : rec.units > 1
+                ? `<span class="num">${rec.units} units</span>`
+                : "";
+            const changedHtml = rec.substituted
+              ? `<span class="changed-badge">Changed</span>`
+              : "";
+            const noteHtml = rec.note
+              ? `<p class="detail-record-note">Note: ${escapeHtml(rec.note)}</p>`
+              : "";
+
+            return `
+              <article class="card detail-record-card">
+                <div class="detail-record-main">
+                  <div class="detail-record-left">
+                    <p class="detail-record-date num">${escapeHtml(
+                      formatShortDateLabel(rec.dateStr)
+                    )}</p>
+                    <div class="detail-record-meta">
+                      <span class="num">${escapeHtml(rec.start)}–${escapeHtml(rec.end)}</span>
+                      ${typeBadgeHtml}
+                      ${unitMetaHtml}
+                      ${changedHtml}
+                    </div>
+                  </div>
+                  ${renderDetailStatusBadge(rec)}
+                </div>
+                ${noteHtml}
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  screenEl.innerHTML =
+    renderBackupReminderBannerHtml() + headerCardHtml + filterChipsHtml + listHtml;
+  wireBackupReminderBanner();
+
+  document.getElementById("detail-back-btn").addEventListener("click", () => {
+    detailSubject = null;
+    detailFilter = "ALL";
+    window.scrollTo(0, 0);
+    animateScreenTransition();
+    renderScreen();
+  });
+
+  for (const chip of screenEl.querySelectorAll(".filter-chip-btn")) {
+    chip.addEventListener("click", () => {
+      detailFilter = chip.dataset.filter || "ALL";
+      renderScreen();
+    });
+  }
+}
+
 function renderStatsTab() {
   const targetPct = getTargetPct();
   const groups = getSubjectGroups(state);
+
+  if (detailSubject) {
+    if (groups.some((g) => g.subject === detailSubject)) {
+      renderSubjectDetailPage(detailSubject, groups);
+      return;
+    }
+    detailSubject = null;
+    detailFilter = "ALL";
+  }
 
   if (projDateDraft === null) {
     projDateDraft = state.lastTeachingDay || state.settings?.lastTeachingDay || "";
@@ -2506,12 +2725,18 @@ function renderStatsTab() {
       }
 
       return `
-        <section
-          class="card stats-subject-card"
+        <button
+          type="button"
+          class="card stats-subject-card stats-subject-btn"
+          data-subject="${escapeHtml(group.subject)}"
           style="--stripe-color: ${stripeVar};"
+          aria-label="View details for ${escapeHtml(group.subject)}"
         >
           <div class="stats-subject-top">
-            <h2 class="stats-subject-name">${escapeHtml(titleLabel)}</h2>
+            <div class="stats-subject-name-wrap">
+              <h2 class="stats-subject-name">${escapeHtml(titleLabel)}</h2>
+              <span class="stats-subject-chevron" aria-hidden="true">›</span>
+            </div>
             <div class="stats-subject-right">
               <span class="stats-subject-pct num ${tone.toneClass}">${escapeHtml(combinedPct)}</span>
               <span class="status-pill status-pill--small ${tone.toneClass}">${escapeHtml(
@@ -2524,7 +2749,7 @@ function renderStatsTab() {
           </p>
           <p class="stats-advice num ${adviceTone}">${escapeHtml(advice.text)}</p>
           ${splitHtml}
-        </section>
+        </button>
       `;
     })
     .join("");
@@ -2614,6 +2839,18 @@ function renderStatsTab() {
     groupCardsHtml +
     projectionCardHtml;
   wireBackupReminderBanner();
+
+  for (const btn of screenEl.querySelectorAll(".stats-subject-btn")) {
+    btn.addEventListener("click", () => {
+      const subject = btn.dataset.subject;
+      if (!subject) return;
+      detailSubject = subject;
+      detailFilter = "ALL";
+      window.scrollTo(0, 0);
+      animateDetailTransition();
+      renderScreen();
+    });
+  }
 
   const scopeSelect = document.getElementById("proj-scope-select");
   if (scopeSelect) {
@@ -4872,6 +5109,8 @@ for (const btn of tabButtons) {
     clearSnackbar();
     clearSubstitutionDraft();
     activeTab = nextTab;
+    detailSubject = null;
+    detailFilter = "ALL";
     showImport = false;
     showEditor = false;
     editorSaveDialog = null;
